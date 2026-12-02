@@ -1115,30 +1115,64 @@ sub restreamconf_service_active {
     return $status || 'unknown';
 }
 
+sub restreamconf_status_html {
+    # Coloured status pill with inline styles, so it also renders on the
+    # Virtualmin dashboard where the module stylesheet is not loaded.
+    my ($kind, $label) = @_;
+    my %styles = (
+        live => 'background:rgba(40,167,69,.15);border:1px solid rgba(40,167,69,.6);color:#1e7e34',
+        warn => 'background:rgba(255,152,0,.15);border:1px solid rgba(255,152,0,.7);color:#a15c00',
+        off  => 'background:rgba(128,128,128,.12);border:1px solid rgba(128,128,128,.5);color:#6c757d',
+        info => 'background:rgba(0,123,255,.12);border:1px solid rgba(0,123,255,.5);color:#0056b3',
+    );
+    return '<span class="rc-status rc-st-' . $kind . '" style="' . ($styles{$kind} || $styles{'off'}) .
+           ';border-radius:1em;font-size:.85em;font-weight:bold;padding:.1em .65em;white-space:nowrap">' . &html_escape($label) . '</span>';
+}
+
+sub restreamconf_stream_status {
+    my ($data, $stream) = @_;
+    my $group = restreamconf_stream_group($data, $stream);
+    return ('live', $text{'status_active'}) if (restreamconf_stream_active($data, $stream));
+    return ('off', $text{'status_disabled'}) if (!$stream->{'enabled'});
+    return ('warn', $text{'status_group_off'}) if (!$group->{'enabled'});
+    return ('warn', $text{'status_no_url'});
+}
+
 sub restreamconf_render_status_table {
     my ($data) = @_;
     $data = restreamconf_normalize_groups(restreamconf_normalize_inputs($data));
-    my $html = &ui_columns_start([ 'Type', 'Name', 'Status', 'Endpoint' ], 100);
+    my $html = &ui_columns_start([ $text{'st_type'}, $text{'st_name'}, $text{'st_status'}, $text{'st_endpoint'} ], 100);
     foreach my $input (@{$data->{'inputs'} || []}) {
-        $html .= &ui_columns_row([ 'Incoming', &html_escape($input->{'name'} || $input->{'id'} || 'RTMP ingest'), 'public ingest endpoint', &html_escape(restreamconf_incoming_endpoint($data, $input)) ]);
+        $html .= &ui_columns_row([ $text{'st_incoming'}, &html_escape($input->{'name'} || $input->{'id'}),
+                                   restreamconf_status_html('info', $text{'st_ingest'}), '<code>' . &html_escape(restreamconf_incoming_endpoint($data, $input)) . '</code>' ]);
     }
     foreach my $group (@{$data->{'groups'} || []}) {
-        my $group_state = $group->{'enabled'} ? 'enabled' : 'disabled';
-        $html .= &ui_columns_row([ 'Outgoing group', &html_escape($group->{'name'} || $group->{'id'}), $group_state, '-' ]);
+        my $group_state = $group->{'enabled'} ? restreamconf_status_html('live', $text{'status_enabled'}) : restreamconf_status_html('off', $text{'status_disabled'});
+        $html .= &ui_columns_row([ $text{'st_group'}, '<b>' . &html_escape($group->{'name'} || $group->{'id'}) . '</b>', $group_state, '' ]);
         foreach my $stream (@{$data->{'streams'} || []}) {
             next if (($stream->{'group_id'} || restreamconf_default_group_id()) ne $group->{'id'});
-            my $state = restreamconf_stream_active($data, $stream) ? 'active'
-                      : !$stream->{'enabled'} ? 'inactive'
-                      : !$group->{'enabled'} ? 'inactive (group disabled)'
-                      : 'inactive (no URL)';
+            my ($kind, $label) = restreamconf_stream_status($data, $stream);
             my $input = restreamconf_stream_input($data, $stream);
             my $endpoint = restreamconf_display_stream_url($stream);
-            my $input_name = $input->{'name'} || $input->{'id'} || 'input';
-            $html .= &ui_columns_row([ 'Outgoing', '&nbsp;&nbsp;' . &html_escape($stream->{'name'} || $stream->{'id'}), $state . ' from ' . &html_escape($input_name), &html_escape($endpoint || '-') ]);
+            my $input_name = $input->{'name'} || $input->{'id'};
+            $html .= &ui_columns_row([ $text{'st_outgoing'}, '&nbsp;&nbsp;' . &html_escape($stream->{'name'} || $stream->{'id'}),
+                                       restreamconf_status_html($kind, $label) . ' ' . &html_escape(&restreamconf_text('st_from', $input_name)),
+                                       '<code>' . &html_escape($endpoint || '-') . '</code>' ]);
         }
     }
     $html .= &ui_columns_end();
     return $html;
+}
+
+sub restreamconf_text {
+    # Like Webmin's &text(): replace $1, $2, ... in a language string.
+    my ($key, @args) = @_;
+    my $value = defined($text{$key}) ? $text{$key} : $key;
+    for (my $i = 0; $i < @args; $i++) {
+        my $n = $i + 1;
+        $value =~ s/\$$n/$args[$i]/g;
+    }
+    return $value;
 }
 
 1;

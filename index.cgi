@@ -88,7 +88,7 @@ sub rc_stream_row_html {
     $html .= '<td class="rc-center">' . &ui_hidden("id_$row", $stream->{'id'}) . &ui_hidden("group_$row", $group_id) .
              '<input type="checkbox" name="enabled_' . rc_attr($row) . '" value="1"' . ($enabled ? ' checked' : '') . '></td>';
     $html .= '<td><span class="rc-name-with-badges">' . rc_text_input("name_$row", $stream->{'name'}, 16) .
-             ' <span class="rc-badge rc-enabled-badge"></span> <span class="rc-badge rc-active-badge"></span></span></td>';
+             ' <span class="rc-status"></span></span></td>';
     $html .= '<td>' . rc_select("input_$row", $stream->{'input_id'}, rc_input_options()) . '</td>';
     $html .= '<td><span class="rc-protocol" title="' . rc_attr($text{'protocol_auto'}) . '">' . &html_escape(rc_protocol_label($stream->{'url'})) . '</span></td>';
     $html .= '<td><span class="rc-url-cell">' . rc_preset_select($row, $stream->{'url'}) . rc_text_input("url_$row", $stream->{'url'}, 38, 'placeholder="rtmp://server/app"') . '</span></td>';
@@ -110,7 +110,7 @@ sub rc_group_html {
     my $html = '<div class="ui_table rc-group" data-group-index="' . rc_attr($index) . '" data-group-id="' . rc_attr($group->{'id'}) . '">';
     $html .= '<div class="rc-group-summary">';
     $html .= '<span class="rc-group-heading"><button type="button" class="rc-toggle" aria-expanded="false" title="' . rc_attr($text{'btn_toggle_group'}) . '">▸</button>' .
-             '<span class="rc-group-title"></span><span class="rc-badge rc-enabled-badge"></span><span class="rc-badge rc-active-badge"></span><span class="rc-stream-count"></span></span>';
+             '<span class="rc-group-title"></span><span class="rc-status"></span></span>';
     $html .= '<span class="rc-group-tools">' . rc_button('rc-edit-group', $text{'btn_edit'}, '✏️', $text{'btn_edit_group'}) .
              rc_button('rc-add-stream', $text{'btn_add_stream'}, '➕', $text{'btn_add_stream_title'}) .
              rc_button('rc-remove-group', $text{'btn_remove'}, '🗑️', $text{'btn_remove_group'}) . '</span>';

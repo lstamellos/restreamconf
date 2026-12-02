@@ -79,22 +79,35 @@
     return !!(groupEnabled && enabled && enabled.checked && val(row, 'url_'));
   }
   function setBadge(el, text) { if (el) el.textContent = text; }
+  // One coloured status per row/group: live (green), warn (amber), off (grey).
+  function setStatus(el, kind, text) {
+    if (!el) return;
+    el.className = 'rc-status rc-st-' + kind;
+    el.textContent = text;
+  }
   function groupEnabled(group) { var el = field(group, 'group_enabled_'); return !el || el.checked; }
+  function rowStatus(row, enabled) {
+    if (!(field(row, 'enabled_') || {}).checked) return ['off', t('status_disabled')];
+    if (!val(row, 'url_')) return ['warn', t('status_no_url')];
+    if (!enabled) return ['warn', t('status_group_off')];
+    return ['live', t('status_active')];
+  }
   function updateGroup(group) {
     if (!group) return;
     var enabled = groupEnabled(group);
     var rows = qsa('.rc-stream-row', group);
     rows.forEach(function(row) {
-      var rowEnabled = !!(field(row, 'enabled_') || {}).checked;
-      setBadge(qs('.rc-enabled-badge', row), rowEnabled ? t('enabled') : t('disabled'));
-      setBadge(qs('.rc-active-badge', row), rowIsActive(row, enabled) ? t('active') : t('inactive'));
+      var status = rowStatus(row, enabled);
+      setStatus(qs('.rc-status', row), status[0], status[1]);
     });
     var filled = rows.filter(rowHasContent);
+    var active = filled.filter(function(row) { return rowIsActive(row, enabled); }).length;
     var summary = qs('.rc-group-summary', group);
     setBadge(qs('.rc-group-title', summary), val(group, 'group_name_') || t('new_group', { n: Number(group.getAttribute('data-group-index')) + 1 }));
-    setBadge(qs('.rc-enabled-badge', summary), enabled ? t('enabled') : t('disabled'));
-    setBadge(qs('.rc-active-badge', summary), filled.some(function(row) { return rowIsActive(row, enabled); }) ? t('active') : t('inactive'));
-    setBadge(qs('.rc-stream-count', summary), t(filled.length === 1 ? 'stream_count_one' : 'stream_count', { n: filled.length }));
+    var counts = t('active_count', { active: active, total: filled.length });
+    if (!enabled) setStatus(qs('.rc-status', summary), 'off', t('status_group_disabled') + ' \u00b7 ' + counts);
+    else if (!filled.length) setStatus(qs('.rc-status', summary), 'off', t('status_empty'));
+    else setStatus(qs('.rc-status', summary), active ? 'live' : 'warn', counts);
   }
   function setGroupOpen(group, open) {
     group.classList.toggle('rc-open', open);

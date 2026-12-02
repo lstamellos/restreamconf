@@ -31,3 +31,8 @@
 .rc-reveal[aria-pressed="true"] { opacity: .6; }
 .rc-url-cell { align-items: center; display: inline-flex; flex-wrap: wrap; gap: .25em; }
 .rc-protocol { font-family: monospace; font-weight: bold; }
+.rc-status { border: 1px solid transparent; border-radius: 1em; font-size: .85em; font-weight: bold; padding: .1em .65em; white-space: nowrap; }
+.rc-status:empty { display: none; }
+.rc-st-live { background: rgba(40, 167, 69, .15); border-color: rgba(40, 167, 69, .6); color: #1e7e34; }
+.rc-st-warn { background: rgba(255, 152, 0, .15); border-color: rgba(255, 152, 0, .7); color: #a15c00; }
+.rc-st-off { background: rgba(128, 128, 128, .12); border-color: rgba(128, 128, 128, .5); color: #6c757d; }
