@@ -410,7 +410,7 @@
   function renderLive(status) {
     live.innerHTML = '';
     if (!status.running) { live.appendChild(el('p', 'rc-hint', t('live_not_running'))); return; }
-    if (!status.available) { live.appendChild(el('p', 'rc-hint', t('live_unavailable', { error: status.error || '' }))); return; }
+    if (!status.available) { live.appendChild(el('p', 'rc-hint', t('live_unavailable', { error: status.error ? ' (' + status.error + ')' : '' }))); return; }
     status.inputs.forEach(function(input) {
       var card = el('div', 'rc-live-card');
       var head = el('div', 'rc-live-head');

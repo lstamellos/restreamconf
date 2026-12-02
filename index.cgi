@@ -71,7 +71,9 @@ sub rc_result_banner {
     if (@messages) {
         $html .= '<ul>';
         foreach my $message (@messages) {
-            $html .= '<li' . (restreamconf_message_failed($message) ? ' class="rc-failed"' : '') . '>' . &html_escape($message) . '</li>';
+            my $failed_message = restreamconf_message_failed($message);
+            (my $shown = $message) =~ s/^!//;
+            $html .= '<li' . ($failed_message ? ' class="rc-failed"' : '') . '>' . &html_escape($shown) . '</li>';
         }
         $html .= '</ul>';
     }

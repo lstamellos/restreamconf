@@ -76,3 +76,4 @@
 .rc-live-card { border: 1px solid rgba(128, 128, 128, .35); border-radius: 4px; padding: .6em .8em; }
 .rc-live-head { align-items: center; display: flex; flex-wrap: wrap; gap: .5em; }
 .rc-live-facts { font-size: .9em; margin-top: .35em; }
+.rc-secret input { flex: 1 1 8em; min-width: 8em; width: 8em; }

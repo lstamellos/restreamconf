@@ -23,11 +23,11 @@ for (my $i = 0; $i < $input_rows; $i++) {
     $incoming_port =~ s/^\s+|\s+$//g;
     next if ($name eq '' && $incoming_host eq '' && $incoming_port eq '');
 
-    &error('Public incoming stream hostname is required for input ' . ($i + 1)) if ($incoming_host eq '');
-    &error('Public incoming stream hostname contains unsupported characters for input ' . ($i + 1)) if (!restreamconf_valid_host($incoming_host));
-    &error('Incoming stream port must be between 1 and 65535 for input ' . ($i + 1)) if (!restreamconf_valid_port($incoming_port));
-    &error('Incoming stream port ' . int($incoming_port) . ' is used by more than one input') if ($input_ports{int($incoming_port)});
-    &error('Incoming stream port ' . int($incoming_port) . ' is reserved for live statistics') if (int($incoming_port) == restreamconf_stat_port());
+    &error(&restreamconf_text('err_input_host_required', $i + 1)) if ($incoming_host eq '');
+    &error(&restreamconf_text('err_input_host_chars', $i + 1)) if (!restreamconf_valid_host($incoming_host));
+    &error(&restreamconf_text('err_input_port_range', $i + 1)) if (!restreamconf_valid_port($incoming_port));
+    &error(&restreamconf_text('err_input_port_duplicate', int($incoming_port))) if ($input_ports{int($incoming_port)});
+    &error(&restreamconf_text('err_input_port_stat', int($incoming_port))) if (int($incoming_port) == restreamconf_stat_port());
 
     my $id = $in{"input_id_$i"} || restreamconf_new_id('input', $i);
     $id =~ s/[^A-Za-z0-9_.-]/_/g;
@@ -43,7 +43,7 @@ for (my $i = 0; $i < $input_rows; $i++) {
 }
 
 if (!@{$data->{'inputs'}}) {
-    &error('At least one incoming stream input is required');
+    &error($text{'err_no_inputs'});
 }
 $data->{'incoming_host'} = $data->{'inputs'}->[0]->{'incoming_host'};
 $data->{'incoming_port'} = $data->{'inputs'}->[0]->{'incoming_port'};
@@ -87,15 +87,15 @@ for (my $i = 0; $i < $rows; $i++) {
     next if ($name eq '' && $url eq '' && $key eq '');
 
     my $full_url = restreamconf_normalize_stream_url($url, '');
-    &error("Stream URL is required for row " . ($i + 1)) if ($full_url eq '');
+    &error(&restreamconf_text('err_url_required', $i + 1)) if ($full_url eq '');
     # The protocol always follows the URL scheme.
-    &error("Stream URL for row " . ($i + 1) . " must start with rtmp:// or rtmps://") if ($full_url !~ /^(rtmps?):\/\//i);
+    &error(&restreamconf_text('err_url_scheme', $i + 1)) if ($full_url !~ /^(rtmps?):\/\//i);
     my $protocol = lc($1);
-    &error("Stream URL for row " . ($i + 1) . " contains characters that are unsafe for nginx configuration") if ($full_url =~ /[\s;{}]/);
-    &error("Stream key for row " . ($i + 1) . " contains characters that are unsafe for nginx configuration") if ($key =~ /[\s;{}]/);
+    &error(&restreamconf_text('err_url_unsafe', $i + 1)) if ($full_url =~ /[\s;{}]/);
+    &error(&restreamconf_text('err_key_unsafe', $i + 1)) if ($key =~ /[\s;{}]/);
     my $parsed = restreamconf_parse_rtmp_url(restreamconf_normalize_stream_url($url, $key));
-    &error("Stream URL for row " . ($i + 1) . " must include a valid RTMP or RTMPS host") if (!$parsed);
-    &error("Stream URL port for row " . ($i + 1) . " is outside the valid range") if (!restreamconf_valid_port($parsed->{'port'}));
+    &error(&restreamconf_text('err_url_host', $i + 1)) if (!$parsed);
+    &error(&restreamconf_text('err_url_port', $i + 1)) if (!restreamconf_valid_port($parsed->{'port'}));
 
     my $group_id = $in{"group_$i"} || '';
     $group_id =~ s/[^A-Za-z0-9_.-]/_/g;
@@ -145,8 +145,7 @@ my @tunnel_ports = restreamconf_enabled_rtmps_local_ports($data);
 if (@tunnel_ports) {
     my %tunnel_ports = map { $_ => 1 } @tunnel_ports;
     foreach my $input (@{$data->{'inputs'}}) {
-        &error('Incoming stream port ' . $input->{'incoming_port'} . ' of "' . &html_escape($input->{'name'}) .
-               '" is reserved for local RTMPS tunnels (' . join(', ', @tunnel_ports) . '). Choose another port.')
+        &error(&restreamconf_text('err_input_port_tunnel', $input->{'incoming_port'}, &html_escape($input->{'name'}), join(', ', @tunnel_ports)))
             if ($tunnel_ports{$input->{'incoming_port'}});
     }
 }

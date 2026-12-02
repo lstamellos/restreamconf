@@ -90,7 +90,8 @@ sub restreamconf_load_result {
 
 sub restreamconf_message_failed {
     my ($message) = @_;
-    return ($message =~ /\b(failed|error|cannot|unable)\b/i) ? 1 : 0;
+    # Failure messages are stored with a leading '!'.
+    return ($message =~ /^!/) ? 1 : 0;
 }
 
 sub restreamconf_config_path {
@@ -1033,20 +1034,20 @@ sub restreamconf_apply_nginx_unit {
         close($fh);
     }
     if ($current ne $content) {
-        open(my $fh, '>', $unit_path) || return ("isolated nginx: failed to write $unit_path: $!");
+        open(my $fh, '>', $unit_path) || return ("!" . &restreamconf_text('msg_unit_write_failed', $unit_path, $!));
         print $fh $content;
         close($fh);
         restreamconf_command_output('systemctl', 'daemon-reload');
-        push(@messages, "isolated nginx: wrote $unit_path");
+        push(@messages, &restreamconf_text('msg_unit_written', $unit_path));
     }
 
     my ($code, $out) = restreamconf_command_output('systemctl', 'enable', "$unit.service");
-    push(@messages, "isolated nginx: " . ($code ? "enabling at boot failed - $out" : 'enabled at boot'));
+    push(@messages, $code ? "!" . &restreamconf_text('msg_nginx_enable_failed', $out) : $text{'msg_nginx_enabled'});
 
     my (undef, $state) = restreamconf_command_output('systemctl', 'is-active', "$unit.service");
     if ($state eq 'active') {
         ($code, $out) = restreamconf_command_output('systemctl', 'reload', "$unit.service");
-        push(@messages, "isolated nginx: " . ($code ? "reload failed - $out" : 'reloaded'));
+        push(@messages, $code ? "!" . &restreamconf_text('msg_nginx_reload_failed', $out) : $text{'msg_nginx_reloaded'});
         return @messages;
     }
 
@@ -1059,11 +1060,11 @@ sub restreamconf_apply_nginx_unit {
         for (my $i = 0; $i < 25 && kill(0, $old_pid); $i++) {
             select(undef, undef, undef, 0.2);
         }
-        push(@messages, "isolated nginx: stopped master started outside systemd (PID $old_pid)");
+        push(@messages, &restreamconf_text('msg_nginx_took_over', $old_pid));
     }
 
     ($code, $out) = restreamconf_command_output('systemctl', 'start', "$unit.service");
-    push(@messages, "isolated nginx: " . ($code ? "start failed - $out" : 'started'));
+    push(@messages, $code ? "!" . &restreamconf_text('msg_nginx_start_failed', $out) : $text{'msg_nginx_started'});
     return @messages;
 }
 
@@ -1084,14 +1085,14 @@ sub restreamconf_stop_services {
     if (restreamconf_has_systemd()) {
         my $unit = restreamconf_nginx_unit_name() . '.service';
         my ($code, $out) = restreamconf_command_output('systemctl', 'disable', '--now', $unit);
-        push(@messages, "isolated nginx: " . ($code ? "stop failed - $out" : 'stopped and disabled at boot'));
+        push(@messages, $code ? "!" . &restreamconf_text('msg_nginx_stop_failed', $out) : $text{'msg_nginx_stopped_disabled'});
     }
     elsif ($pid) {
         my ($code, $out) = restreamconf_command_output('nginx', '-s', 'quit', restreamconf_nginx_command_args($nginx_path));
-        push(@messages, "isolated nginx: " . ($code ? "stop failed - $out" : 'stopped'));
+        push(@messages, $code ? "!" . &restreamconf_text('msg_nginx_stop_failed', $out) : $text{'msg_nginx_stopped'});
     }
     else {
-        push(@messages, 'isolated nginx: already stopped');
+        push(@messages, $text{'msg_nginx_already_stopped'});
     }
     # A master started outside systemd, or one that ignored the quit signal.
     $pid = restreamconf_nginx_running_pid();
@@ -1100,7 +1101,7 @@ sub restreamconf_stop_services {
         for (my $i = 0; $i < 25 && restreamconf_nginx_running_pid(); $i++) {
             select(undef, undef, undef, 0.2);
         }
-        push(@messages, 'isolated nginx: could not be stopped (PID ' . $pid . ') - failed') if (restreamconf_nginx_running_pid());
+        push(@messages, '!' . &restreamconf_text('msg_nginx_not_stopped', $pid)) if (restreamconf_nginx_running_pid());
     }
     return @messages;
 }
@@ -1117,7 +1118,7 @@ sub restreamconf_apply_services {
     my @nginx_args = restreamconf_nginx_command_args($nginx_path);
     ($code, $out) = restreamconf_command_output('nginx', '-t', @nginx_args);
     if ($code) {
-        push(@messages, "isolated nginx: config test failed - $out");
+        push(@messages, "!" . &restreamconf_text('msg_nginx_test_failed', $out));
     }
     elsif (restreamconf_has_systemd()) {
         push(@messages, restreamconf_apply_nginx_unit($nginx_path));
@@ -1126,34 +1127,33 @@ sub restreamconf_apply_services {
         ($code, $out) = restreamconf_command_output('nginx', '-s', 'reload', @nginx_args);
         if ($code) {
             ($code, $out) = restreamconf_command_output('nginx', @nginx_args);
-            push(@messages, "isolated nginx: " . ($code ? "start failed after reload failed - $out" : "started after reload failed"));
+            push(@messages, $code ? "!" . &restreamconf_text('msg_nginx_start_failed', $out) : $text{'msg_nginx_started'});
         }
         else {
-            push(@messages, 'isolated nginx: reloaded');
+            push(@messages, $text{'msg_nginx_reloaded'});
         }
     }
     else {
         ($code, $out) = restreamconf_command_output('nginx', @nginx_args);
-        push(@messages, "isolated nginx: " . ($code ? "start failed - $out" : "started"));
+        push(@messages, $code ? "!" . &restreamconf_text('msg_nginx_start_failed', $out) : $text{'msg_nginx_started'});
     }
-    push(@messages, 'isolated nginx: no systemd found, so it will not start automatically after a reboot') if (!restreamconf_has_systemd());
+    push(@messages, $text{'msg_no_systemd'}) if (!restreamconf_has_systemd());
 
     if (restreamconf_enabled_rtmps_streams($data)) {
         restreamconf_command_output('systemctl', 'stop', $stunnel_service);
         restreamconf_command_output('systemctl', 'kill', '-s', 'KILL', $stunnel_service);
         my @released_ports = restreamconf_release_stunnel_ports($data);
         ($code, $out) = restreamconf_command_output('systemctl', 'start', $stunnel_service);
-        my $result = $code ? "start failed - $out" : "started";
+        push(@messages, $code ? "!" . &restreamconf_text('msg_stunnel_start_failed', $stunnel_service, $out) : &restreamconf_text('msg_stunnel_started', $stunnel_service));
         # RTMPS destinations need the tunnels after a reboot as well.
         if (!$code && restreamconf_has_systemd()) {
             my ($enable_code, $enable_out) = restreamconf_command_output('systemctl', 'enable', $stunnel_service);
-            $result .= $enable_code ? "; enabling at boot failed - $enable_out" : '; enabled at boot';
+            push(@messages, $enable_code ? "!" . &restreamconf_text('msg_stunnel_enable_failed', $stunnel_service, $enable_out) : &restreamconf_text('msg_stunnel_enabled', $stunnel_service));
         }
-        $result .= "; released stale listeners on ports " . join(', ', @released_ports) if (@released_ports);
-        push(@messages, "$stunnel_service: $result");
+        push(@messages, &restreamconf_text('msg_stunnel_released', join(', ', @released_ports))) if (@released_ports);
     }
     else {
-        push(@messages, "$stunnel_service: skipped (no enabled RTMPS destinations)");
+        push(@messages, &restreamconf_text('msg_stunnel_skipped', $stunnel_service));
     }
     # nginx error output can quote push URLs; never show the stream keys.
     return map { restreamconf_mask_keys_in_text($data, $_) } @messages;
@@ -1196,7 +1196,7 @@ sub restreamconf_command_output {
 
 sub restreamconf_nginx_include_status {
     my $nginx_path = $config{'nginx_conf'} || '/etc/nginx/restreamconf/nginx.conf';
-    return 'host nginx config is not managed by this module' if (restreamconf_isolated_nginx());
+    return $text{'diag_host_not_managed'} if (restreamconf_isolated_nginx());
     my $main_conf = restreamconf_nginx_main_conf_path();
     return 'main nginx config is not readable' if (!$main_conf || !-r $main_conf);
     open(my $fh, '<', $main_conf) || return "failed to read $main_conf: $!";
@@ -1216,29 +1216,29 @@ sub restreamconf_render_diagnostics {
     my @nginx_args = restreamconf_nginx_command_args($nginx_path);
     my ($nginx_test_code, $nginx_test_out) = restreamconf_command_output('nginx', '-t', @nginx_args);
 
-    my $html = '<h3>Diagnostics</h3>';
-    $html .= '<p>Use this section to locate where stunnel RTMPS forwarding stops: nginx config loading, incoming listener, local RTMP push target generation, stunnel configuration, or stunnel listener ports.</p>';
-    $html .= &ui_columns_start([ 'Check', 'Result' ], 100);
-    $html .= &ui_columns_row([ 'RTMPS delivery method', 'stunnel4 local TLS tunnels' ]);
-    $html .= &ui_columns_row([ 'nginx mode', 'isolated standalone RTMP nginx' ]);
-    $html .= &ui_columns_row([ 'nginx prefix', &html_escape(restreamconf_nginx_prefix()) ]);
-    $html .= &ui_columns_row([ 'Generated nginx RTMP config', &html_escape((-r $nginx_path ? "$nginx_path readable" : "$nginx_path missing or unreadable")) ]);
-    $html .= &ui_columns_row([ 'Host nginx config', &html_escape(restreamconf_nginx_include_status()) ]);
-    $html .= &ui_columns_row([ 'nginx -t', &html_escape(($nginx_test_code == 0 ? 'OK' : "FAILED ($nginx_test_code)") . ($nginx_test_out ? ": $nginx_test_out" : '')) ]);
+    my $html = '<h3>' . $text{'diag_title'} . '</h3>';
+    $html .= '<p>' . $text{'diag_intro'} . '</p>';
+    $html .= &ui_columns_start([ $text{'diag_check'}, $text{'diag_result'} ], 100);
+    $html .= &ui_columns_row([ $text{'diag_rtmps_method'}, $text{'diag_rtmps_method_value'} ]);
+    $html .= &ui_columns_row([ $text{'diag_nginx_mode'}, $text{'diag_nginx_mode_value'} ]);
+    $html .= &ui_columns_row([ $text{'diag_nginx_prefix'}, &html_escape(restreamconf_nginx_prefix()) ]);
+    $html .= &ui_columns_row([ $text{'diag_nginx_conf'}, &html_escape(&restreamconf_text(-r $nginx_path ? 'diag_readable' : 'diag_missing', $nginx_path)) ]);
+    $html .= &ui_columns_row([ $text{'diag_host_nginx'}, &html_escape(restreamconf_nginx_include_status()) ]);
+    $html .= &ui_columns_row([ 'nginx -t', &html_escape(($nginx_test_code == 0 ? 'OK' : &restreamconf_text('diag_failed_code', $nginx_test_code)) . ($nginx_test_out ? ": $nginx_test_out" : '')) ]);
     foreach my $input (@{$data->{'inputs'} || []}) {
         my $incoming_port = int($input->{'incoming_port'} || $DEFAULT_INCOMING_PORT);
         my @incoming_pids = restreamconf_listening_pids_for_port($incoming_port);
         my $input_name = $input->{'name'} || $input->{'id'} || 'input';
-        $html .= &ui_columns_row([ 'Incoming RTMP listener PIDs: ' . &html_escape($input_name), &html_escape(@incoming_pids ? join(', ', sort { $a <=> $b } @incoming_pids) : "none found on port $incoming_port") ]);
+        $html .= &ui_columns_row([ &html_escape(&restreamconf_text('diag_listener', $input_name)), &html_escape(@incoming_pids ? join(', ', sort { $a <=> $b } @incoming_pids) : &restreamconf_text('diag_no_listener', $incoming_port)) ]);
     }
-    $html .= &ui_columns_row([ 'Enabled RTMPS outputs', &html_escape(scalar(@rtmps)) ]);
-    $html .= &ui_columns_row([ 'Generated stunnel config', &html_escape((-r $stunnel_path ? "$stunnel_path readable" : "$stunnel_path missing or unreadable")) ]);
-    $html .= &ui_columns_row([ 'stunnel local ports', &html_escape(@ports ? join(', ', @ports) : '-') ]);
+    $html .= &ui_columns_row([ $text{'diag_rtmps_count'}, &html_escape(scalar(@rtmps)) ]);
+    $html .= &ui_columns_row([ $text{'diag_stunnel_conf'}, &html_escape(&restreamconf_text(-r $stunnel_path ? 'diag_readable' : 'diag_missing', $stunnel_path)) ]);
+    $html .= &ui_columns_row([ $text{'diag_stunnel_ports'}, &html_escape(@ports ? join(', ', @ports) : '-') ]);
     $html .= &ui_columns_end();
 
     if (@rtmps) {
-        $html .= '<h4>Generated RTMPS forwarding targets</h4>';
-        $html .= &ui_columns_start([ 'Name', 'Generated action' ], 100);
+        $html .= '<h4>' . $text{'diag_targets'} . '</h4>';
+        $html .= &ui_columns_start([ $text{'st_name'}, $text{'diag_action'} ], 100);
         my $rtmps_index = 0;
         foreach my $entry (@rtmps) {
             my ($stream, $parsed) = @{$entry};
@@ -1246,7 +1246,7 @@ sub restreamconf_render_diagnostics {
             my $path = $parsed->{'path'};
             my $key = $stream->{'key'} || '';
             $path =~ s/\/\Q$key\E$/'\/' . restreamconf_mask_key($key)/e if ($key ne '');
-            my $action = "nginx pushes to rtmp://$local_host:$local_port$path; stunnel connects to $parsed->{'host'}:$parsed->{'port'} with SNI";
+            my $action = &restreamconf_text('diag_action_value', "rtmp://$local_host:$local_port$path", "$parsed->{'host'}:$parsed->{'port'}");
             $html .= &ui_columns_row([ &html_escape($stream->{'name'} || $stream->{'id'} || 'stream'), &html_escape($action) ]);
         }
         $html .= &ui_columns_end();
@@ -1257,20 +1257,20 @@ sub restreamconf_render_diagnostics {
 
 sub restreamconf_isolated_nginx_status {
     my $pid_path = restreamconf_nginx_pid_path();
-    return 'inactive (not started)' . restreamconf_nginx_boot_state() if (!-s $pid_path);
-    open(my $fh, '<', $pid_path) || return 'unknown (PID file unreadable)';
+    return $text{'nginx_state_not_started'} . restreamconf_nginx_boot_state() if (!-s $pid_path);
+    open(my $fh, '<', $pid_path) || return $text{'nginx_state_unreadable'};
     my $pid = <$fh> || '';
     close($fh);
     $pid =~ s/\s+//g;
-    return 'unknown (invalid PID file)' if ($pid !~ /^\d+$/);
-    my $state = (kill(0, $pid) || -d "/proc/$pid") ? "active (PID $pid)" : 'inactive (stale PID file)';
+    return $text{'nginx_state_invalid'} if ($pid !~ /^\d+$/);
+    my $state = (kill(0, $pid) || -d "/proc/$pid") ? &restreamconf_text('nginx_state_active', $pid) : $text{'nginx_state_stale'};
     return $state . restreamconf_nginx_boot_state();
 }
 
 sub restreamconf_nginx_boot_state {
     return '' if (!restreamconf_has_systemd());
     my (undef, $enabled) = restreamconf_command_output('systemctl', 'is-enabled', restreamconf_nginx_unit_name() . '.service');
-    return ($enabled eq 'enabled') ? ', starts at boot' : ', does not start at boot (use Save and apply)';
+    return ($enabled eq 'enabled') ? ', ' . $text{'boot_enabled'} : ', ' . $text{'boot_disabled'};
 }
 
 sub restreamconf_mask_key {
@@ -1354,10 +1354,7 @@ sub restreamconf_text {
     # Like Webmin's &text(): replace $1, $2, ... in a language string.
     my ($key, @args) = @_;
     my $value = defined($text{$key}) ? $text{$key} : $key;
-    for (my $i = 0; $i < @args; $i++) {
-        my $n = $i + 1;
-        $value =~ s/\$$n/$args[$i]/g;
-    }
+    $value =~ s/\$(\d+)/defined($args[$1 - 1]) ? $args[$1 - 1] : "\$$1"/ge;
     return $value;
 }
 
