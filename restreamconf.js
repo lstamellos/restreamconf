@@ -148,6 +148,8 @@
   }
 
   root.addEventListener('click', function(event) {
+    var title = event.target.closest('.rc-group-title');
+    if (title) { var titleGroup = title.closest('.rc-group'); setGroupOpen(titleGroup, !titleGroup.classList.contains('rc-open')); return; }
     var target = event.target.closest('button');
     if (!target || !root.contains(target)) return;
     var group = target.closest('.rc-group');
@@ -194,6 +196,11 @@
     });
     select.value = match;
   }
+
+  root.addEventListener('keydown', function(event) {
+    var title = event.target.closest && event.target.closest('.rc-group-title');
+    if (title && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); title.click(); }
+  });
 
   root.addEventListener('input', function(event) {
     if (event.target.name && event.target.name.indexOf('url_') === 0) detectPreset(event.target.closest('.rc-stream-row'));

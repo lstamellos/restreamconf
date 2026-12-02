@@ -36,3 +36,11 @@
 .rc-st-live { background: rgba(40, 167, 69, .15); border-color: rgba(40, 167, 69, .6); color: #1e7e34; }
 .rc-st-warn { background: rgba(255, 152, 0, .15); border-color: rgba(255, 152, 0, .7); color: #a15c00; }
 .rc-st-off { background: rgba(128, 128, 128, .12); border-color: rgba(128, 128, 128, .5); color: #6c757d; }
+.rc-group-title { cursor: pointer; }
+.rc-switch { cursor: pointer; display: inline-flex; position: relative; }
+.rc-switch input { height: 1px; opacity: 0; position: absolute; width: 1px; }
+.rc-switch-track { background: rgba(128, 128, 128, .45); border-radius: 1em; display: inline-block; height: 1.2em; position: relative; transition: background .15s; width: 2.2em; }
+.rc-switch-track::after { background: #fff; border-radius: 50%; box-shadow: 0 1px 2px rgba(0, 0, 0, .3); content: ""; height: 1em; left: .1em; position: absolute; top: .1em; transition: left .15s; width: 1em; }
+.rc-switch input:checked + .rc-switch-track { background: #28a745; }
+.rc-switch input:checked + .rc-switch-track::after { left: 1.1em; }
+.rc-switch input:focus-visible + .rc-switch-track { outline: 2px solid #0d6efd; outline-offset: 2px; }

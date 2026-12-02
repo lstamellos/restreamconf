@@ -110,14 +110,15 @@ sub rc_group_html {
     my $html = '<div class="ui_table rc-group" data-group-index="' . rc_attr($index) . '" data-group-id="' . rc_attr($group->{'id'}) . '">';
     $html .= '<div class="rc-group-summary">';
     $html .= '<span class="rc-group-heading"><button type="button" class="rc-toggle" aria-expanded="false" title="' . rc_attr($text{'btn_toggle_group'}) . '">▸</button>' .
-             '<span class="rc-group-title"></span><span class="rc-status"></span></span>';
+             '<label class="rc-switch" title="' . rc_attr($text{'group_enabled_title'}) . '"><input type="checkbox" name="group_enabled_' . rc_attr($index) . '" value="1"' .
+             ($group->{'enabled'} ? ' checked' : '') . '><span class="rc-switch-track" aria-hidden="true"></span></label>' .
+             '<span class="rc-group-title" role="button" tabindex="0"></span><span class="rc-status"></span></span>';
     $html .= '<span class="rc-group-tools">' . rc_button('rc-edit-group', $text{'btn_edit'}, '✏️', $text{'btn_edit_group'}) .
              rc_button('rc-add-stream', $text{'btn_add_stream'}, '➕', $text{'btn_add_stream_title'}) .
              rc_button('rc-remove-group', $text{'btn_remove'}, '🗑️', $text{'btn_remove_group'}) . '</span>';
     $html .= '</div><div class="rc-group-body">';
     $html .= &ui_hidden("group_id_$index", $group->{'id'});
-    $html .= '<div class="rc-group-fields"><label><b>' . $text{'group_enabled'} . '</b> <input type="checkbox" name="group_enabled_' . rc_attr($index) . '" value="1"' .
-             ($group->{'enabled'} ? ' checked' : '') . '></label><label><b>' . $text{'group_name'} . '</b> ' . rc_text_input("group_name_$index", $group->{'name'}, 28) . '</label></div>';
+    $html .= '<div class="rc-group-fields"><label><b>' . $text{'group_name'} . '</b> ' . rc_text_input("group_name_$index", $group->{'name'}, 28) . '</label></div>';
     $html .= rc_stream_table_head();
     foreach my $stream (@{$group_streams}) {
         $html .= rc_stream_row_html(${$row_ref}++, $group->{'id'}, $stream);
