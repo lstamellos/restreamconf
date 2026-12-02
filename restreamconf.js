@@ -255,6 +255,15 @@
 
   var form = qs('#rc-form');
   if (form) form.addEventListener('submit', function(event) {
+    var submitter = event.submitter;
+    if (submitter && submitter.classList.contains('rc-service')) {
+      // Start/Stop/Restart do not save the form.
+      var question = submitter.getAttribute('data-confirm') || '';
+      if (dirty) question = (question ? question + '\n\n' : '') + t('confirm_unsaved');
+      if (question && !window.confirm(question)) { event.preventDefault(); return false; }
+      dirty = false;
+      return true;
+    }
     validated = true;
     var errors = validate();
     var summary = qs('.rc-form-error');

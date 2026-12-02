@@ -64,7 +64,9 @@ sub rc_result_banner {
     my @messages = @{$result->{'messages'}};
     my $failed = grep { restreamconf_message_failed($_) } @messages;
     my $kind = $failed ? 'error' : $result->{'applied'} ? 'ok' : 'info';
-    my $title = $failed ? $text{'result_failed'} : $result->{'applied'} ? $text{'result_applied'} : $text{'result_saved'};
+    my $title = $failed ? ($result->{'action'} ? $text{'result_action_failed'} : $text{'result_failed'})
+              : $result->{'action'} ? $text{'result_' . $result->{'action'}}
+              : $result->{'applied'} ? $text{'result_applied'} : $text{'result_saved'};
     my $html = '<div class="rc-banner rc-banner-' . $kind . '" role="status"><b>' . $title . '</b>';
     if (@messages) {
         $html .= '<ul>';
@@ -74,6 +76,24 @@ sub rc_result_banner {
         $html .= '</ul>';
     }
     return $html . '</div>';
+}
+
+sub rc_service_controls {
+    my $pid = restreamconf_nginx_running_pid();
+    my $state = $pid ? restreamconf_status_html('live', &restreamconf_text('svc_running', $pid))
+                     : restreamconf_status_html('off', $text{'svc_stopped'});
+    my $boot = restreamconf_nginx_boot_state();
+    $boot =~ s/^, //;
+    my $html = '<div class="rc-controls"><span class="rc-controls-label"><b>' . $text{'svc_title'} . '</b> ' . $state .
+               ($boot ne '' ? ' <span class="rc-hint">(' . &html_escape($boot) . ')</span>' : '') . '</span><span class="rc-toolbar">';
+    foreach my $action ([ 'start', '▶', !$pid ], [ 'restart', '🔄', 1 ], [ 'stop', '⏹', $pid ]) {
+        my ($name, $icon, $enabled) = @{$action};
+        $html .= '<button type="submit" class="rc-btn rc-service" formaction="action.cgi" formnovalidate name="action" value="' . $name . '"' .
+                 ($enabled ? '' : ' disabled') . ' title="' . rc_attr($text{'svc_' . $name . '_title'}) . '"' .
+                 ($name eq 'start' ? '' : ' data-confirm="' . rc_attr($text{'svc_' . $name . '_confirm'}) . '"') .
+                 '><span aria-hidden="true">' . $icon . '</span> ' . $text{'svc_' . $name} . '</button>';
+    }
+    return $html . '</span></div>';
 }
 
 sub rc_input_row_html {
@@ -203,6 +223,7 @@ print '</section>';
 # Monitoring
 print '<section class="rc-tab-panel' . ($active_tab eq 'monitoring' ? ' rc-active' : '') . '" role="tabpanel" id="rc-panel-monitoring" aria-labelledby="rc-tab-monitoring">';
 print '<div class="rc-section-title"><h3>' . $text{'monitoring_title'} . '</h3></div>';
+print rc_service_controls();
 print restreamconf_render_status_table($data);
 print '<p><a class="rc-monitor-link" href="dashboard.cgi">' . $text{'monitoring_open_dashboard'} . '</a></p>';
 print '</section>';

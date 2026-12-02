@@ -63,10 +63,12 @@ sub restreamconf_result_path {
 sub restreamconf_save_result {
     # Remember what the last save/apply did, for the banner on index.cgi.
     my ($applied, @messages) = @_;
+    my $action = ($applied && $applied =~ /^(start|stop|restart)$/) ? $applied : '';
     my $path = restreamconf_result_path();
     open(my $fh, '>', $path) || return;
     print $fh "time=" . time() . "\n";
     print $fh "applied=" . ($applied ? 1 : 0) . "\n";
+    print $fh "action=$action\n" if ($action);
     print $fh "message=" . restreamconf_escape($_) . "\n" foreach (@messages);
     close($fh);
     chmod(0600, $path);
@@ -79,6 +81,7 @@ sub restreamconf_load_result {
     while (my $line = <$fh>) {
         chomp($line);
         if ($line =~ /^(time|applied)=(\d+)$/) { $result->{$1} = $2; }
+        elsif ($line =~ /^action=(start|stop|restart)$/) { $result->{'action'} = $1; }
         elsif ($line =~ /^message=(.*)$/) { push(@{$result->{'messages'}}, restreamconf_unescape($1)); }
     }
     close($fh);
@@ -962,6 +965,44 @@ sub restreamconf_apply_nginx_unit {
 
     ($code, $out) = restreamconf_command_output('systemctl', 'start', "$unit.service");
     push(@messages, "isolated nginx: " . ($code ? "start failed - $out" : 'started'));
+    return @messages;
+}
+
+sub restreamconf_nginx_running_pid {
+    # PID of the isolated master if it is running, otherwise 0.
+    my $pid = restreamconf_read_pid(restreamconf_nginx_pid_path());
+    return 0 if (!$pid || !kill(0, $pid));
+    my $command = restreamconf_pid_command($pid);
+    return ($command eq '' || $command =~ /^nginx/) ? $pid : 0;
+}
+
+sub restreamconf_stop_services {
+    # Stop the isolated RTMP nginx master. With systemd the unit is also
+    # disabled, so a stopped restreamer stays stopped after a reboot.
+    my $nginx_path = $config{'nginx_conf'} || '/etc/nginx/restreamconf/nginx.conf';
+    my @messages;
+    my $pid = restreamconf_nginx_running_pid();
+    if (restreamconf_has_systemd()) {
+        my $unit = restreamconf_nginx_unit_name() . '.service';
+        my ($code, $out) = restreamconf_command_output('systemctl', 'disable', '--now', $unit);
+        push(@messages, "isolated nginx: " . ($code ? "stop failed - $out" : 'stopped and disabled at boot'));
+    }
+    elsif ($pid) {
+        my ($code, $out) = restreamconf_command_output('nginx', '-s', 'quit', restreamconf_nginx_command_args($nginx_path));
+        push(@messages, "isolated nginx: " . ($code ? "stop failed - $out" : 'stopped'));
+    }
+    else {
+        push(@messages, 'isolated nginx: already stopped');
+    }
+    # A master started outside systemd, or one that ignored the quit signal.
+    $pid = restreamconf_nginx_running_pid();
+    if ($pid) {
+        restreamconf_command_output('nginx', '-s', 'quit', restreamconf_nginx_command_args($nginx_path));
+        for (my $i = 0; $i < 25 && restreamconf_nginx_running_pid(); $i++) {
+            select(undef, undef, undef, 0.2);
+        }
+        push(@messages, 'isolated nginx: could not be stopped (PID ' . $pid . ') - failed') if (restreamconf_nginx_running_pid());
+    }
     return @messages;
 }
 
