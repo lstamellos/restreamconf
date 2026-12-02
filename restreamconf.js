@@ -238,13 +238,17 @@
       setError(url, ''); setError(key, '');
       if (row.classList.contains('rc-deleted') || row.classList.contains('rc-deleted-parent') || !rowHasContent(row)) return;
       var value = url.value.trim();
-      var match = /^rtmps?:\/\/([^\/:]+)(?::(\d+))?(\/.*)?$/i.exec(value);
+      var icecast = isIcecast(value);
+      var match = icecast ? /^icecasts?:\/\/(?:[A-Za-z0-9_.-]+@)?([A-Za-z0-9_.-]+)(?::(\d+))?(\/.*)?$/i.exec(value)
+                          : /^rtmps?:\/\/([^\/:]+)(?::(\d+))?(\/.*)?$/i.exec(value);
       if (!value) errors.push([url, t('err_url_required')]);
-      else if (!/^rtmps?:\/\//i.test(value)) errors.push([url, t('err_url_scheme')]);
+      else if (!/^(rtmps?|icecasts?):\/\//i.test(value)) errors.push([url, t('err_url_scheme')]);
       else if (/[\s;{}]/.test(value)) errors.push([url, t('err_unsafe')]);
       else if (!match) errors.push([url, t('err_url_host')]);
       else if (match[2] && (Number(match[2]) < 1 || Number(match[2]) > 65535)) errors.push([url, t('err_port_range')]);
-      if (/[\s;{}]/.test(key.value.trim())) errors.push([key, t('err_unsafe')]);
+      else if (icecast && !/^\/[A-Za-z0-9_.~\/-]*[A-Za-z0-9_~-][A-Za-z0-9_.~\/-]*$/.test(match[3] || '')) errors.push([url, t('err_icecast_mount')]);
+      if (icecast) { if (!key.value) errors.push([key, t('err_password_required')]); }
+      else if (/[\s;{}]/.test(key.value.trim())) errors.push([key, t('err_unsafe')]);
     });
     return errors;
   }
@@ -345,11 +349,21 @@
   });
   // Platform presets fill the stream URL; editing the URL re-detects the preset.
   function normalizeUrl(url) { return String(url || '').trim().replace(/\/+$/, '').toLowerCase(); }
+  function isIcecast(url) { return /^\s*icecasts?:\/\//i.test(url || ''); }
   function applyPreset(select) {
     var row = select.closest('.rc-stream-row');
     var option = select.options[select.selectedIndex];
     var url = option.getAttribute('data-url');
     if (!url) return;
+    if (option.value === 'icecast') {
+      // Icecast needs the server and mountpoint typed in after the scheme.
+      var urlField = field(row, 'url_');
+      if (!isIcecast(urlField.value)) urlField.value = url;
+      updateProtocol(row);
+      urlField.focus();
+      urlField.setSelectionRange(urlField.value.length, urlField.value.length);
+      return;
+    }
     field(row, 'url_').value = url;
     updateProtocol(row);
     var name = field(row, 'name_');
@@ -359,8 +373,12 @@
   }
   function updateProtocol(row) {
     var label = qs('.rc-protocol', row);
-    var match = /^(rtmps?):\/\//i.exec(val(row, 'url_'));
+    var match = /^(rtmps?|icecasts?):\/\//i.exec(val(row, 'url_'));
     if (label) label.textContent = match ? match[1].toUpperCase() : '\u2014';
+    var icecast = isIcecast(val(row, 'url_'));
+    row.classList.toggle('rc-icecast', icecast);
+    var key = field(row, 'key_');
+    if (key) key.placeholder = icecast ? t('placeholder_password') : '';
   }
   function detectPreset(row) {
     updateProtocol(row);
@@ -371,6 +389,7 @@
     Array.prototype.forEach.call(select.options, function(option) {
       if (option.value && normalizeUrl(option.getAttribute('data-url')) === url) match = option.value;
     });
+    if (isIcecast(url)) match = 'icecast';
     select.value = match;
   }
 
@@ -421,7 +440,7 @@
   }
   function renderLive(status) {
     var note = qs('.rc-live-updated');
-    if (!status.running) { setAllLive('off', t('live_stopped')); if (note) note.textContent = t('live_not_running'); return; }
+    if (!status.running) { setAllLive('off', t('live_stopped')); renderDestinations([]); if (note) note.textContent = t('live_not_running'); return; }
     if (!status.available) { setAllLive('off', '?'); if (note) note.textContent = t('live_unavailable', { error: status.error ? ' (' + status.error + ')' : '' }); return; }
     var byId = {};
     status.inputs.forEach(function(input) { byId[input.id] = input; });
@@ -441,7 +460,28 @@
         cell.appendChild(line);
       });
     });
+    renderDestinations(status.destinations || []);
     if (note) note.textContent = t('live_updated', { time: new Date().toLocaleTimeString() });
+  }
+  // Icecast destinations report whether they are on air and, when the
+  // server publishes it, how many listeners they have.
+  function renderDestinations(destinations) {
+    var byId = {};
+    destinations.forEach(function(dest) { byId[dest.id] = dest; });
+    qsa('.rc-stream-row').forEach(function(row) {
+      var cell = qs('.rc-dest-live', row);
+      if (!cell) return;
+      cell.innerHTML = '';
+      var dest = byId[row.getAttribute('data-stream-id')];
+      if (!dest || !isIcecast(val(row, 'url_'))) return;
+      var node;
+      if (dest.state === 'connected') {
+        node = pill('live', t('dest_on_air') + (dest.listeners !== null && dest.listeners !== undefined ? ' \u00b7 ' + t('dest_listeners', { n: dest.listeners }) : ''));
+      }
+      else if (dest.state === 'error') { node = pill('warn', t('dest_error')); node.title = dest.message || ''; }
+      else node = pill('off', t('dest_waiting'));
+      cell.appendChild(node);
+    });
   }
   function pollLive() {
     if (!liveSource || !document.body.contains(root)) return;

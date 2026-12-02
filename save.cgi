@@ -89,13 +89,27 @@ for (my $i = 0; $i < $rows; $i++) {
     my $full_url = restreamconf_normalize_stream_url($url, '');
     &error(&restreamconf_text('err_url_required', $i + 1)) if ($full_url eq '');
     # The protocol always follows the URL scheme.
-    &error(&restreamconf_text('err_url_scheme', $i + 1)) if ($full_url !~ /^(rtmps?):\/\//i);
+    &error(&restreamconf_text('err_url_scheme', $i + 1)) if ($full_url !~ /^(rtmps?|icecasts?):\/\//i);
     my $protocol = lc($1);
     &error(&restreamconf_text('err_url_unsafe', $i + 1)) if ($full_url =~ /[\s;{}]/);
-    &error(&restreamconf_text('err_key_unsafe', $i + 1)) if ($key =~ /[\s;{}]/);
-    my $parsed = restreamconf_parse_rtmp_url(restreamconf_normalize_stream_url($url, $key));
-    &error(&restreamconf_text('err_url_host', $i + 1)) if (!$parsed);
-    &error(&restreamconf_text('err_url_port', $i + 1)) if (!restreamconf_valid_port($parsed->{'port'}));
+    my $audio = '';
+    if ($protocol =~ /^icecast/) {
+        # Icecast: the key field holds the source password, which only goes
+        # into a private settings file, so any printable character is allowed.
+        my $parsed = restreamconf_parse_icecast_url($url);
+        &error(&restreamconf_text('err_icecast_url', $i + 1)) if (!$parsed);
+        &error(&restreamconf_text('err_url_port', $i + 1)) if (!restreamconf_valid_port($parsed->{'port'}));
+        &error(&restreamconf_text('err_icecast_password', $i + 1)) if ($key eq '');
+        &error(&restreamconf_text('err_password_unsafe', $i + 1)) if ($key =~ /[\x00-\x1f\x7f]/);
+        $audio = $in{"audio_$i"} || '';
+        $audio = 'mp3_128' if (!restreamconf_valid_audio_format($audio));
+    }
+    else {
+        &error(&restreamconf_text('err_key_unsafe', $i + 1)) if ($key =~ /[\s;{}]/);
+        my $parsed = restreamconf_parse_rtmp_url(restreamconf_normalize_stream_url($url, $key));
+        &error(&restreamconf_text('err_url_host', $i + 1)) if (!$parsed);
+        &error(&restreamconf_text('err_url_port', $i + 1)) if (!restreamconf_valid_port($parsed->{'port'}));
+    }
 
     my $group_id = $in{"group_$i"} || '';
     $group_id =~ s/[^A-Za-z0-9_.-]/_/g;
@@ -129,6 +143,7 @@ for (my $i = 0; $i < $rows; $i++) {
         key => $key,
         group_id => $group_id,
         input_id => $input_id,
+        audio => $audio,
     });
 }
 

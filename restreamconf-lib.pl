@@ -42,12 +42,14 @@ sub restreamconf_presets {
         { id => 'facebook', label => 'Facebook Live', url => 'rtmps://live-api-s.facebook.com:443/rtmp/' },
         { id => 'twitch', label => 'Twitch', url => 'rtmp://live.twitch.tv/app' },
         { id => 'kick', label => 'Kick', url => 'rtmps://fa723fc1b171.global-contribute.live-video.net:443/app/' },
+        { id => 'icecast', label => $text{'preset_icecast'} || 'Icecast (audio only)', url => 'icecast://' },
     );
 }
 
 sub restreamconf_preset_for_url {
     my ($url) = @_;
     return '' if (!defined($url) || $url eq '');
+    return 'icecast' if (restreamconf_is_icecast_url($url));
     (my $clean = $url) =~ s/\/+$//;
     foreach my $preset (restreamconf_presets()) {
         (my $preset_url = $preset->{'url'}) =~ s/\/+$//;
@@ -313,6 +315,7 @@ sub restreamconf_read_config {
                 key => restreamconf_unescape($parts[5]),
                 group_id => restreamconf_unescape($parts[6] || ''),
                 input_id => restreamconf_unescape($parts[7] || ''),
+                audio => restreamconf_unescape($parts[8] || ''),
             });
         }
     }
@@ -360,6 +363,7 @@ sub restreamconf_write_config {
             restreamconf_escape($stream->{'key'}),
             restreamconf_escape($stream->{'group_id'} || restreamconf_default_group_id()),
             restreamconf_escape($stream->{'input_id'} || restreamconf_default_input_id()),
+            restreamconf_escape($stream->{'audio'} || ''),
         ) . "\n";
     }
     close($fh);
@@ -431,6 +435,199 @@ sub restreamconf_parse_rtmp_url {
         port => $3 || (lc($1) eq 'rtmps' ? 443 : 1935),
         path => $4 || '/',
     };
+}
+
+sub restreamconf_audio_formats {
+    # Audio sent to Icecast destinations: [ id, label ]. The first is the default.
+    return (
+        [ 'mp3_128', 'MP3 128 kbps' ],
+        [ 'mp3_192', 'MP3 192 kbps' ],
+        [ 'mp3_320', 'MP3 320 kbps' ],
+        [ 'aac_copy', $text{'audio_aac_copy'} || 'AAC (no re-encoding)' ],
+        [ 'aac_128', 'AAC 128 kbps' ],
+        [ 'opus_96', 'Opus 96 kbps (Ogg)' ],
+        [ 'vorbis_128', 'Vorbis 128 kbps (Ogg)' ],
+    );
+}
+
+sub restreamconf_valid_audio_format {
+    my ($format) = @_;
+    return 0 if (!defined($format));
+    return scalar(grep { $_->[0] eq $format } restreamconf_audio_formats()) ? 1 : 0;
+}
+
+sub restreamconf_is_icecast_url {
+    my ($url) = @_;
+    return (defined($url) && $url =~ /^\s*icecasts?:\/\//i) ? 1 : 0;
+}
+
+sub restreamconf_parse_icecast_url {
+    # icecast://[user@]host[:port]/mount, or icecasts:// for TLS. The source
+    # password is kept in the stream key field, never in the URL.
+    my ($url) = @_;
+    return undef if (!defined($url));
+    $url =~ s/^\s+|\s+$//g;
+    return undef if ($url !~ m!^(icecasts?)://(?:([A-Za-z0-9_.-]+)@)?([A-Za-z0-9_.-]+)(?::(\d+))?(/[A-Za-z0-9_.~/-]*[A-Za-z0-9_~-][A-Za-z0-9_.~/-]*)$!i);
+    my $tls = lc($1) eq 'icecasts' ? 1 : 0;
+    return {
+        protocol => lc($1),
+        tls => $tls,
+        user => $2 || 'source',
+        host => $3,
+        port => defined($4) ? int($4) : ($tls ? 443 : 8000),
+        mount => $5,
+    };
+}
+
+sub restreamconf_icecast_dir {
+    return restreamconf_safe_path($config{'icecast_dir'}, '/var/lib/restreamconf/icecast');
+}
+
+sub restreamconf_ffmpeg_path {
+    my $path = restreamconf_safe_path($config{'ffmpeg_path'}, '');
+    return ($path && -x $path) ? $path : restreamconf_find_command('ffmpeg');
+}
+
+sub restreamconf_icecast_script {
+    my $dir = $module_root_directory || '.';
+    $dir = Cwd::abs_path($dir) if ($dir !~ /^\//) && eval { require Cwd; 1 };
+    return "$dir/icecast-push.pl";
+}
+
+sub restreamconf_worker_account {
+    # The nginx worker (and so the Icecast sender it starts) runs as this
+    # user; it must be able to read the destination settings files.
+    my $user = $config{'worker_user'} || 'nobody';
+    return () if ($user !~ /^[A-Za-z0-9_.-]+$/);
+    my @pw = getpwnam($user);
+    return () if (!@pw);
+    my $group = getgrgid($pw[3]);
+    return () if (!defined($group) || $group !~ /^[A-Za-z0-9_.-]+$/);
+    return ($user, $pw[2], $pw[3], $group);
+}
+
+sub restreamconf_icecast_streams {
+    # Enabled Icecast destinations: [ stream, parsed URL ].
+    my ($data) = @_;
+    my @streams;
+    foreach my $stream (@{$data->{'streams'} || []}) {
+        next if (!restreamconf_stream_active($data, $stream));
+        next if (!restreamconf_is_icecast_url($stream->{'url'}));
+        my $parsed = restreamconf_parse_icecast_url($stream->{'url'});
+        push(@streams, [ $stream, $parsed ]) if ($parsed);
+    }
+    return @streams;
+}
+
+sub restreamconf_icecast_file {
+    my ($stream, $suffix) = @_;
+    my $id = $stream->{'id'} || 'stream';
+    $id =~ s/[^A-Za-z0-9_.-]/_/g;
+    return restreamconf_icecast_dir() . "/$id.$suffix";
+}
+
+sub restreamconf_write_icecast_files {
+    # One settings file per enabled Icecast destination, readable by the
+    # nginx worker group only. Files of removed destinations are deleted.
+    my ($data) = @_;
+    my $dir = restreamconf_icecast_dir();
+    my @streams = restreamconf_icecast_streams($data);
+    my (undef, undef, $gid) = restreamconf_worker_account();
+    if (@streams) {
+        make_dir($dir, 0770, 1) if (!-d $dir);
+        chown(0, $gid, $dir) if (defined($gid));
+        chmod(0770, $dir);
+    }
+    return if (!-d $dir);
+    my %keep;
+    my $ffmpeg = restreamconf_ffmpeg_path() || 'ffmpeg';
+    my $verify = (defined($config{'icecast_tls_verify'}) && $config{'icecast_tls_verify'} =~ /^(0|no|false)$/i) ? 0 : 1;
+    foreach my $entry (@streams) {
+        my ($stream, $parsed) = @{$entry};
+        my $path = restreamconf_icecast_file($stream, 'conf');
+        my %settings = (
+            host => $parsed->{'host'}, port => $parsed->{'port'}, mount => $parsed->{'mount'},
+            tls => $parsed->{'tls'}, tls_verify => $verify, user => $parsed->{'user'},
+            password => $stream->{'key'}, format => restreamconf_valid_audio_format($stream->{'audio'}) ? $stream->{'audio'} : 'mp3_128',
+            name => $stream->{'name'}, ffmpeg => $ffmpeg,
+            status => restreamconf_icecast_file($stream, 'status'), log => restreamconf_icecast_file($stream, 'log'),
+        );
+        my $old_umask = umask(027);
+        if (open(my $fh, '>', $path)) {
+            print $fh "# Managed by Webmin/Virtualmin Restream Configuration.\n";
+            print $fh "$_=" . restreamconf_escape($settings{$_}) . "\n" foreach (sort(keys(%settings)));
+            close($fh);
+            chown(0, $gid, $path) if (defined($gid));
+            chmod(0640, $path);
+        }
+        umask($old_umask);
+        $keep{$path} = 1;
+    }
+    opendir(my $dh, $dir) || return;
+    foreach my $file (readdir($dh)) {
+        next if ($file !~ /^([A-Za-z0-9_.-]+)\.conf$/);
+        my $path = "$dir/$file";
+        next if ($keep{$path});
+        restreamconf_remove_generated_file($path);
+    }
+    closedir($dh);
+}
+
+sub restreamconf_icecast_state {
+    # What the sender last reported for a destination.
+    my ($stream) = @_;
+    my %status;
+    if (open(my $fh, '<', restreamconf_icecast_file($stream, 'status'))) {
+        while (my $line = <$fh>) {
+            chomp($line);
+            $status{$1} = $2 if ($line =~ /^(state|pid|time|message)=(.*)$/);
+        }
+        close($fh);
+    }
+    my $state = $status{'state'} || 'idle';
+    my $alive = ($status{'pid'} && $status{'pid'} =~ /^\d+$/ && kill(0, $status{'pid'})) ? 1 : 0;
+    $state = 'idle' if ($state eq 'stopped' || ($state eq 'connected' && !$alive));
+    # An error is only current while the sender is (re)trying.
+    $state = 'idle' if ($state eq 'error' && !$alive && time() - ($status{'time'} || 0) > 90);
+    return { state => $state, since => int($status{'time'} || 0), message => $status{'message'} || '' };
+}
+
+sub restreamconf_icecast_listeners {
+    # Listener count of a mountpoint, from the server's public status page.
+    # Returns undef when the server does not publish it. Cached for 15 s.
+    my ($parsed) = @_;
+    my $scheme = $parsed->{'tls'} ? 'https' : 'http';
+    my $key = "$parsed->{host}_$parsed->{port}";
+    $key =~ s/[^A-Za-z0-9_.-]/_/g;
+    my $cache = restreamconf_icecast_dir() . "/listeners-$key.json";
+    require JSON::PP;
+    my $json;
+    if (-r $cache && time() - (stat($cache))[9] < 15 && open(my $fh, '<', $cache)) {
+        $json = do { local $/; <$fh> };
+        close($fh);
+    }
+    else {
+        require HTTP::Tiny;
+        my $response = HTTP::Tiny->new(timeout => 3, agent => 'restreamconf (Webmin)', verify_SSL => 0)
+            ->get("$scheme://$parsed->{host}:$parsed->{port}/status-json.xsl");
+        $json = $response->{'success'} ? $response->{'content'} : '';
+        if (-d restreamconf_icecast_dir() && open(my $fh, '>', $cache)) {
+            print $fh $json;
+            close($fh);
+        }
+    }
+    return undef if (!$json);
+    my $decoded = eval { JSON::PP->new->relaxed(1)->decode($json) };
+    return undef if (!$decoded || ref($decoded) ne 'HASH' || ref($decoded->{'icestats'}) ne 'HASH');
+    my $sources = $decoded->{'icestats'}->{'source'};
+    $sources = [ $sources ] if (ref($sources) eq 'HASH');
+    return undef if (ref($sources) ne 'ARRAY');
+    foreach my $source (@{$sources}) {
+        next if (ref($source) ne 'HASH' || !$source->{'listenurl'});
+        my ($path) = $source->{'listenurl'} =~ m!^\w+://[^/]+(/.*)$!;
+        return int($source->{'listeners'} || 0) if (defined($path) && $path eq $parsed->{'mount'});
+    }
+    return undef;
 }
 
 sub restreamconf_stream_local_port {
@@ -525,6 +722,11 @@ sub restreamconf_nginx_conf {
     my $rtmps_index = 0;
     my $isolated = restreamconf_isolated_nginx();
     my $conf = "# Managed by Webmin/Virtualmin Restream Configuration.\n";
+    # Icecast destinations need ffmpeg; without it they are left out (apply warns).
+    my $icecast_ok = restreamconf_icecast_streams($data) && restreamconf_ffmpeg_path() ? 1 : 0;
+    my ($worker_user, undef, undef, $worker_group) = restreamconf_worker_account();
+    my $perl = restreamconf_find_command('perl') || '/usr/bin/perl';
+    my $icecast_script = restreamconf_icecast_script();
 
     if ($isolated) {
         my $pid_path = restreamconf_nginx_pid_path();
@@ -532,6 +734,7 @@ sub restreamconf_nginx_conf {
         $conf .= "# Standalone RTMP-only nginx config. Do not include this file from the host web nginx config.\n" .
                  "# This keeps Virtualmin and other website nginx configuration files untouched.\n" .
                  "include /etc/nginx/modules-enabled/*.conf;\n" .
+                 ($icecast_ok && $worker_user ? "user $worker_user $worker_group;\n" : '') .
                  "worker_processes 1;\n" .
                  "pid $pid_path;\n" .
                  "error_log $error_log warn;\n" .
@@ -557,16 +760,25 @@ sub restreamconf_nginx_conf {
                  "        application $app {\n" .
                  "            live on;\n" .
                  "            record off;\n";
+        my $exec_lines = '';
 
         foreach my $stream (@{$data->{'streams'} || []}) {
             next if (!restreamconf_stream_active($data, $stream));
             next if (($stream->{'input_id'} || restreamconf_default_input_id()) ne $input_id);
-            my $url = restreamconf_normalize_stream_url($stream->{'url'}, $stream->{'key'});
-            my $parsed = restreamconf_parse_rtmp_url($url);
-            next if (!$parsed);
             my $group = restreamconf_stream_group($data, $stream);
             my $label = ($group->{'name'} ? $group->{'name'} . ' / ' : '') . ($stream->{'name'} || $stream->{'id'} || 'stream');
             $label =~ s/[\r\n#]/ /g;
+            if (restreamconf_is_icecast_url($stream->{'url'})) {
+                # The audio goes out through ffmpeg; the settings file holds the
+                # server and password, so neither appears here or in ps.
+                next if (!$icecast_ok || !restreamconf_parse_icecast_url($stream->{'url'}));
+                $exec_lines .= "            exec_push $perl $icecast_script " . restreamconf_icecast_file($stream, 'conf') .
+                               " rtmp://127.0.0.1:$incoming_port/$app/\$name; # $label to Icecast\n";
+                next;
+            }
+            my $url = restreamconf_normalize_stream_url($stream->{'url'}, $stream->{'key'});
+            my $parsed = restreamconf_parse_rtmp_url($url);
+            next if (!$parsed);
             if ($parsed->{'protocol'} eq 'rtmps') {
                 my $local_port = restreamconf_stream_local_port($rtmps_index++);
                 $conf .= "            push rtmp://$local_host:$local_port$parsed->{'path'}; # $label via stunnel4\n";
@@ -576,6 +788,8 @@ sub restreamconf_nginx_conf {
             }
         }
 
+        # Stop the senders cleanly (and their ffmpeg) when the publisher leaves.
+        $conf .= "            exec_kill_signal term;\n" . $exec_lines if ($exec_lines);
         $conf .= "        }\n" .
                  "    }\n";
     }
@@ -678,6 +892,16 @@ sub restreamconf_live_status {
         }
         $entry->{'pushes'} = $pushes;
         push(@{$result->{'inputs'}}, $entry);
+    }
+    # Icecast destinations report their own connection state.
+    $result->{'destinations'} = [];
+    foreach my $entry (restreamconf_icecast_streams($data)) {
+        my ($stream, $parsed) = @{$entry};
+        my $state = restreamconf_icecast_state($stream);
+        $state->{'id'} = $stream->{'id'};
+        $state->{'message'} = restreamconf_mask_keys_in_text($data, $state->{'message'});
+        $state->{'listeners'} = restreamconf_icecast_listeners($parsed) if ($state->{'state'} eq 'connected');
+        push(@{$result->{'destinations'}}, $state);
     }
     $result->{'running'} = restreamconf_nginx_running_pid() ? 1 : 0;
     return $result;
@@ -809,6 +1033,8 @@ sub restreamconf_write_service_files {
         print $legacy_nginx "# Legacy no-op include: restreaming now runs in isolated nginx.\n";
         close($legacy_nginx);
     }
+
+    restreamconf_write_icecast_files($data);
 
     my $stunnel_conf = restreamconf_stunnel_conf($data);
     if (defined($stunnel_conf)) {
@@ -1138,6 +1364,10 @@ sub restreamconf_apply_services {
         push(@messages, $code ? "!" . &restreamconf_text('msg_nginx_start_failed', $out) : $text{'msg_nginx_started'});
     }
     push(@messages, $text{'msg_no_systemd'}) if (!restreamconf_has_systemd());
+    if (my @icecast = restreamconf_icecast_streams($data)) {
+        push(@messages, restreamconf_ffmpeg_path() ? &restreamconf_text('msg_icecast_ready', scalar(@icecast))
+                                                   : '!' . $text{'msg_ffmpeg_missing'});
+    }
 
     if (restreamconf_enabled_rtmps_streams($data)) {
         restreamconf_command_output('systemctl', 'stop', $stunnel_service);
@@ -1234,7 +1464,27 @@ sub restreamconf_render_diagnostics {
     $html .= &ui_columns_row([ $text{'diag_rtmps_count'}, &html_escape(scalar(@rtmps)) ]);
     $html .= &ui_columns_row([ $text{'diag_stunnel_conf'}, &html_escape(&restreamconf_text(-r $stunnel_path ? 'diag_readable' : 'diag_missing', $stunnel_path)) ]);
     $html .= &ui_columns_row([ $text{'diag_stunnel_ports'}, &html_escape(@ports ? join(', ', @ports) : '-') ]);
+    my @icecast = restreamconf_icecast_streams($data);
+    my $ffmpeg = restreamconf_ffmpeg_path();
+    $html .= &ui_columns_row([ $text{'diag_icecast_count'}, &html_escape(scalar(@icecast)) ]);
+    $html .= &ui_columns_row([ 'ffmpeg', &html_escape($ffmpeg || $text{'diag_ffmpeg_missing'}) ]);
     $html .= &ui_columns_end();
+
+    if (@icecast) {
+        $html .= '<h4>' . $text{'diag_icecast_title'} . '</h4>';
+        $html .= &ui_columns_start([ $text{'st_name'}, $text{'diag_icecast_target'}, $text{'diag_icecast_state'} ], 100);
+        my %labels = map { $_->[0] => $_->[1] } restreamconf_audio_formats();
+        foreach my $entry (@icecast) {
+            my ($stream, $parsed) = @{$entry};
+            my $state = restreamconf_icecast_state($stream);
+            my $target = ($parsed->{'tls'} ? 'https' : 'http') . "://$parsed->{host}:$parsed->{port}$parsed->{mount} (" .
+                         ($labels{$stream->{'audio'} || ''} || $labels{'mp3_128'}) . ')';
+            my $state_text = &restreamconf_text('icecast_state_' . $state->{'state'}, restreamconf_mask_keys_in_text($data, $state->{'message'}));
+            $html .= &ui_columns_row([ &html_escape($stream->{'name'} || $stream->{'id'}), &html_escape($target), &html_escape($state_text) ]);
+        }
+        $html .= &ui_columns_end();
+        $html .= '<p class="rc-hint">' . &html_escape(&restreamconf_text('diag_icecast_logs', restreamconf_icecast_dir())) . '</p>';
+    }
 
     if (@rtmps) {
         $html .= '<h4>' . $text{'diag_targets'} . '</h4>';
@@ -1286,7 +1536,8 @@ sub restreamconf_display_stream_url {
     my $key = $stream->{'key'} || '';
     $url =~ s/^\s+|\s+$//g;
     $key =~ s/^\s+|\s+$//g;
-    return $url if ($key eq '');
+    # The Icecast password is never part of the URL.
+    return $url if ($key eq '' || restreamconf_is_icecast_url($url));
     my $masked = restreamconf_mask_key($key);
     # Hide the key whether it is stored separately or already in the URL.
     return $url =~ /\/\Q$key\E$/ ? substr($url, 0, length($url) - length($key)) . $masked

@@ -145,22 +145,26 @@ sub rc_preset_select {
 
 sub rc_protocol_label {
     my ($url) = @_;
-    return ($url || '') =~ /^(rtmps?):\/\//i ? uc($1) : '—';
+    return ($url || '') =~ /^(rtmps?|icecasts?):\/\//i ? uc($1) : '—';
 }
 
 sub rc_stream_row_html {
     my ($row, $group_id, $stream) = @_;
     my $enabled = defined($stream->{'enabled'}) ? $stream->{'enabled'} : 1;
-    my $html = '<tr class="rc-stream-row" data-row="' . rc_attr($row) . '">';
+    my $icecast = restreamconf_is_icecast_url($stream->{'url'});
+    my $html = '<tr class="rc-stream-row' . ($icecast ? ' rc-icecast' : '') . '" data-row="' . rc_attr($row) . '" data-stream-id="' . rc_attr($stream->{'id'}) . '">';
     $html .= '<td class="rc-center">' . &ui_hidden("id_$row", $stream->{'id'}) . &ui_hidden("group_$row", $group_id) .
              rc_switch("enabled_$row", $enabled, $text{'stream_enabled_title'}) . '</td>';
     $html .= '<td><span class="rc-name-with-badges">' . rc_text_input("name_$row", $stream->{'name'}, 16) .
-             ' <span class="rc-status"></span></span></td>';
+             ' <span class="rc-status"></span><span class="rc-dest-live"></span></span></td>';
     $html .= '<td>' . rc_select("input_$row", $stream->{'input_id'}, rc_input_options()) . '</td>';
-    $html .= '<td><span class="rc-protocol" title="' . rc_attr($text{'protocol_auto'}) . '">' . &html_escape(rc_protocol_label($stream->{'url'})) . '</span></td>';
+    $html .= '<td><span class="rc-protocol" title="' . rc_attr($text{'protocol_auto'}) . '">' . &html_escape(rc_protocol_label($stream->{'url'})) . '</span>' .
+             '<label class="rc-audio" title="' . rc_attr($text{'audio_label'}) . '"><span class="sr-only">' . $text{'audio_label'} . '</span>' .
+             rc_select("audio_$row", $stream->{'audio'} || 'mp3_128', restreamconf_audio_formats()) . '</label></td>';
     $html .= '<td><span class="rc-url-cell">' . rc_preset_select($row, $stream->{'url'}) . rc_text_input("url_$row", $stream->{'url'}, 38, 'placeholder="rtmp://server/app"') . '</span></td>';
     $html .= '<td><span class="rc-secret"><input type="password" name="key_' . rc_attr($row) . '" value="' . rc_attr($stream->{'key'}) .
-             '" size="22" autocomplete="new-password" spellcheck="false">' .
+             '" size="22" autocomplete="new-password" spellcheck="false"' .
+             ($icecast ? ' placeholder="' . rc_attr($text{'js_placeholder_password'}) . '"' : '') . '>' .
              rc_button('rc-reveal', '', rc_icon('fa-eye', '👁'), $text{'btn_show_key'}, 'aria-pressed="false"') . '</span></td>';
     $html .= '<td class="rc-row-tools">' . rc_button('rc-remove-stream', $text{'btn_remove'}, rc_icon('fa-trash', '🗑️'), $text{'btn_remove_stream'}) . '</td>';
     return $html . '</tr>';

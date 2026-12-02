@@ -37,6 +37,25 @@ The isolated nginx also listens on `127.0.0.1:18080` (setting `stat_port`) and s
 
 nginx-rtmp reports what each input is receiving; it does not report whether each outgoing push is connected, so destinations show their configured state.
 
+## Icecast audio output
+
+A destination can also send the **audio only** of an input to an external Icecast server (internet radio). In a destination row choose the platform **Icecast (audio only)**, enter the address as `icecast://server:port/mountpoint` (for example `icecast://radio.example.com:8000/live.mp3`), and put the Icecast **source password** in the key field. Use `icecasts://` for a server that accepts sources over TLS, and `icecast://user@server:port/mount` if the source user is not `source`. The **audio format** list under the protocol offers:
+
+| Format | Notes |
+| --- | --- |
+| MP3 128, 192 or 320 kbps | Default; plays in every player and browser |
+| AAC (no re-encoding) | Passes the encoder's AAC audio through unchanged; almost no CPU |
+| AAC 128 kbps | Re-encoded AAC |
+| Opus 96 kbps (Ogg) | Efficient at low bitrates; modern players |
+| Vorbis 128 kbps (Ogg) | For players that prefer Ogg Vorbis |
+
+How it works: while an input is receiving, the isolated nginx starts `icecast-push.pl` for each enabled Icecast destination of that input (`exec_push`). It runs `ffmpeg` to take the audio from the local RTMP stream and encode it, and sends it to the Icecast server with HTTP PUT (Icecast 2.4 and later), falling back to the older SOURCE method for older servers. When the encoder stops, the sender stops and the mountpoint goes away; if the Icecast server restarts, the sender reconnects within a few seconds.
+
+- **Requirements:** the `ffmpeg` package, and `libio-socket-ssl-perl` for `icecasts://`. Without ffmpeg, Save and apply reports it and leaves the Icecast destinations out.
+- **Password safety:** the password is never written to the nginx configuration or a command line, so it does not show in `ps`. Each destination's settings are in `/var/lib/restreamconf/icecast/<id>.conf` (setting `icecast_dir`), readable only by root and the nginx worker group. The workers run as `nobody` (setting `worker_user`).
+- **Status:** the destination row shows *On air*, *Not connected* (hover for the reason, such as a wrong password or a mountpoint in use) or *Waiting for the input*. If the server publishes `status-json.xsl`, which Icecast 2.4+ does by default, the listener count is shown too. Diagnostics lists each Icecast destination, and each one keeps a log in the same folder.
+- **Limits:** Shoutcast servers are not supported, and song titles (now-playing metadata) are not sent. One mountpoint accepts one source, so publish one stream per input when it feeds an Icecast destination.
+
 ## Languages
 
 All text is in `lang/en` and `lang/el` (Greek), with `config.info.el` for the module settings. Webmin picks the language from the user's or the system's language setting. Strings used by the page script are the `js_*` keys.
@@ -62,6 +81,10 @@ Defaults are stored in `config` and can be changed from Webmin module configurat
 | `application` | `live` | nginx RTMP application name |
 | `nginx_unit` | `restreamconf-nginx` | systemd service that runs the isolated RTMP nginx master |
 | `stat_port` | `18080` | Local-only port for live statistics; `0` disables them |
+| `icecast_dir` | `/var/lib/restreamconf/icecast` | Settings, state and log of each Icecast destination |
+| `ffmpeg_path` | empty (search `PATH`) | ffmpeg used for Icecast destinations |
+| `worker_user` | `nobody` | User the nginx workers and Icecast senders run as (set when Icecast destinations exist) |
+| `icecast_tls_verify` | `1` | Check the certificate of `icecasts://` servers; `0` accepts self-signed certificates |
 
 ## nginx isolation model
 
@@ -127,6 +150,7 @@ Stream keys are masked in every monitoring view (configuration page, module dash
 
 - New single-page configuration screen that uses the Webmin theme's own controls (light and dark palettes), with switches for groups and destinations: hidden stream keys, platform presets, automatic protocol detection, coloured status, group on/off switches, undo for removals, unsaved-changes warning, in-browser validation, OBS settings with copy buttons, and results shown on the same page.
 - Start, Stop and Restart controls, and a live signal column per input from nginx-rtmp statistics; detailed checks are under Diagnostics.
+- Icecast audio output to external servers: MP3, AAC, Opus or Vorbis, with connection state and listener count; the source password never appears in the nginx configuration or in `ps`.
 - Greek translation.
 - The isolated nginx runs as the `restreamconf-nginx` systemd service and starts at boot.
 - Fixes: the isolated nginx could not load the RTMP module on Debian/Ubuntu, its prefix directory was not created on fresh installs, and it failed on hosts with IPv6 disabled.

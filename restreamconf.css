@@ -83,3 +83,10 @@
 .rc-banner { max-width: 980px; }
 .rc-result-list { margin: .4em 0 0; padding-left: 1.3em; text-align: left; }
 .rc-failed { color: #e5534b; font-weight: 600; }
+
+/* Icecast destinations */
+.rc-audio { display: none; font-weight: normal; margin: .2em 0 0; }
+.rc-icecast .rc-audio { display: block; }
+.rc-audio select { max-width: 13em; }
+.rc-dest-live:empty { display: none; }
+.rc-shell .sr-only { border: 0; clip: rect(0, 0, 0, 0); height: 1px; margin: -1px; overflow: hidden; padding: 0; position: absolute; width: 1px; }

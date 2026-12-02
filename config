@@ -16,3 +16,7 @@ local_rtmps_base_port=19350
 application=live
 nginx_unit=restreamconf-nginx
 stat_port=18080
+icecast_dir=/var/lib/restreamconf/icecast
+ffmpeg_path=
+worker_user=nobody
+icecast_tls_verify=1

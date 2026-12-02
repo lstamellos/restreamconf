@@ -16,3 +16,7 @@ local_rtmps_base_port=Πρώτη τοπική θύρα των tunnels RTMPS,0
 application=Όνομα εφαρμογής RTMP εισόδου,0
 nginx_unit=Όνομα υπηρεσίας systemd του απομονωμένου nginx,0
 stat_port=Τοπική θύρα ζωντανών στατιστικών (μόνο localhost· 0 για απενεργοποίηση),0
+icecast_dir=Φάκελος για ρυθμίσεις, κατάσταση και καταγραφή των προορισμών Icecast,0
+ffmpeg_path=Διαδρομή του ffmpeg για τους προορισμούς Icecast (κενό = αναζήτηση στο PATH),0
+worker_user=Χρήστης με τον οποίο τρέχουν οι workers και οι αποστολείς Icecast,0
+icecast_tls_verify=Έλεγχος πιστοποιητικού TLS για τους servers icecasts:// (1=ναι, 0=όχι),0
