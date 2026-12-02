@@ -164,5 +164,4 @@ else {
 }
 restreamconf_save_result($applied, @messages);
 
-my $tab = ($in{'tab'} || '') =~ /^(incoming|destinations|monitoring)$/ ? $1 : 'incoming';
-&redirect("index.cgi?saved=1&tab=$tab");
+&redirect("index.cgi?saved=1");

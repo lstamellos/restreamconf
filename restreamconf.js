@@ -26,12 +26,19 @@
   }
   function nextIndex(name) { var el = counter(name); var index = Number(el.value || 0); el.value = index + 1; return String(index); }
 
-  // Tabs
-  function activateTab(name) {
-    qsa('.rc-tab').forEach(function(tab) { tab.setAttribute('aria-selected', tab.getAttribute('data-tab') === name ? 'true' : 'false'); });
-    qsa('.rc-tab-panel').forEach(function(panel) { panel.classList.toggle('rc-active', panel.id === 'rc-panel-' + name); });
-    var hidden = counter('tab');
-    if (hidden) hidden.value = name;
+  // Switches (role="switch" buttons with a hidden 1/0 field).
+  function isOn(input) { return !!input && input.value === '1'; }
+  function setSwitch(button, on) {
+    button.setAttribute('aria-checked', on ? 'true' : 'false');
+    var hidden = button.nextElementSibling;
+    if (hidden && hidden.classList.contains('rc-switch-value')) hidden.value = on ? '1' : '0';
+  }
+  function toggleSwitch(button) {
+    if (button.disabled) return;
+    setSwitch(button, button.getAttribute('aria-checked') !== 'true');
+    markDirty();
+    var group = button.closest('.rc-group');
+    if (group) updateGroup(group);
   }
 
   // Inputs
@@ -77,8 +84,7 @@
   // Streams and groups
   function rowHasContent(row) { return !row.classList.contains('rc-deleted') && !!(val(row, 'name_') || val(row, 'url_') || val(row, 'key_')); }
   function rowIsActive(row, groupEnabled) {
-    var enabled = field(row, 'enabled_');
-    return !!(groupEnabled && enabled && enabled.checked && val(row, 'url_'));
+    return !!(groupEnabled && isOn(field(row, 'enabled_')) && val(row, 'url_'));
   }
   function setBadge(el, text) { if (el) el.textContent = text; }
   // One coloured status per row/group: live (green), warn (amber), off (grey).
@@ -87,10 +93,10 @@
     el.className = 'rc-status rc-st-' + kind;
     el.textContent = text;
   }
-  function groupEnabled(group) { var el = field(group, 'group_enabled_'); return !el || el.checked; }
+  function groupEnabled(group) { var el = field(group, 'group_enabled_'); return !el || isOn(el); }
   function rowStatus(row, enabled) {
     if (row.classList.contains('rc-deleted')) return ['off', t('status_removed')];
-    if (!(field(row, 'enabled_') || {}).checked) return ['off', t('status_disabled')];
+    if (!isOn(field(row, 'enabled_'))) return ['off', t('status_disabled')];
     if (!val(row, 'url_')) return ['warn', t('status_no_url')];
     if (!enabled) return ['warn', t('status_group_off')];
     return ['live', t('status_active')];
@@ -103,6 +109,7 @@
       var status = rowStatus(row, enabled);
       setStatus(qs('.rc-status', row), status[0], status[1]);
     });
+    group.classList.toggle("rc-no-rows", !rows.length);
     var filled = rows.filter(rowHasContent);
     var active = filled.filter(function(row) { return rowIsActive(row, enabled); }).length;
     var summary = qs('.rc-group-summary', group);
@@ -144,6 +151,7 @@
       if (/rc-remove-|rc-undo/.test(button.className)) return;
       button.disabled = removed;
     });
+    // Disabled hidden fields are not submitted, so save.cgi drops the item.
     var buttons = qsa('.rc-remove-input, .rc-remove-stream, .rc-remove-group, .rc-undo', el).filter(function(button) {
       return button.closest('.rc-input-row, .rc-stream-row, .rc-group') === el;
     });
@@ -152,7 +160,8 @@
       var removeClass = button.getAttribute('data-remove-class');
       button.classList.toggle(removeClass, !removed);
       button.classList.toggle('rc-undo', removed);
-      button.innerHTML = removed ? '<span aria-hidden="true">\u21a9\ufe0f</span> ' + t('undo') : '<span aria-hidden="true">\ud83d\uddd1\ufe0f</span> ' + t('remove');
+      if (!button.getAttribute('data-html')) button.setAttribute('data-html', button.innerHTML);
+      button.innerHTML = removed ? '<span aria-hidden="true">\u21a9</span> <span class="rc-btn-label">' + t('undo') + '</span>' : button.getAttribute('data-html');
       button.title = removed ? t('undo_title') : button.getAttribute('aria-label');
     });
     if (el.classList.contains('rc-group')) {
@@ -245,8 +254,6 @@
     return errors;
   }
   function revealField(input) {
-    var panel = input.closest('.rc-tab-panel');
-    if (panel) activateTab(panel.id.replace('rc-panel-', ''));
     var group = input.closest('.rc-group');
     if (group) setGroupOpen(group, true);
     if (input.type === 'password') toggleSecret(input.parentNode.querySelector('.rc-reveal'));
@@ -282,11 +289,11 @@
     var source = qs('.' + button.getAttribute('data-copy'), button.closest('tr'));
     var text = source ? source.textContent : '';
     function done(ok) {
-      var original = button.getAttribute('data-label') || button.textContent;
-      button.setAttribute('data-label', original);
+      var original = button.getAttribute('data-html') || button.innerHTML;
+      button.setAttribute('data-html', original);
       button.textContent = ok ? '\u2714' : '\u2716';
       button.title = ok ? t('copied') : t('copy_failed');
-      setTimeout(function() { button.textContent = original; button.title = t('copy'); }, 1500);
+      setTimeout(function() { button.innerHTML = original; button.title = t('copy'); }, 1500);
     }
     function fallback() {
       var area = document.createElement('textarea');
@@ -321,7 +328,7 @@
     var target = event.target.closest('button');
     if (!target || !root.contains(target)) return;
     var group = target.closest('.rc-group');
-    if (target.classList.contains('rc-tab')) activateTab(target.getAttribute('data-tab'));
+    if (target.classList.contains('rc-switch')) toggleSwitch(target);
     else if (target.classList.contains('rc-add-input')) addInput();
     else if (target.classList.contains('rc-add-group')) addGroup();
     else if (target.classList.contains('rc-add-stream')) addStream(group);
@@ -384,7 +391,7 @@
 
   root.addEventListener('input', function(event) {
     if (validated) validate();
-    if (event.target.name !== 'tab') markDirty();
+    markDirty();
     if (event.target.name && event.target.name.indexOf('url_') === 0) detectPreset(event.target.closest('.rc-stream-row'));
     var inputRow = event.target.closest('.rc-input-row');
     if (inputRow) { updateEndpoint(inputRow); refreshInputSelects(); }
@@ -398,8 +405,9 @@
     if (group) updateGroup(group);
   });
 
-  // Live statistics (Monitoring tab), refreshed every 5 seconds while visible.
-  var live = qs('#rc-live');
+  // Live status of each input, shown in the inputs table and refreshed
+  // every 5 seconds while the page is visible.
+  var liveSource = qs('#rc-live-source');
   function el(tag, cls, text) { var node = document.createElement(tag); if (cls) node.className = cls; if (text !== undefined) node.textContent = text; return node; }
   function pill(kind, text) { return el('span', 'rc-status rc-st-' + kind, text); }
   function formatBitrate(bits) { return bits >= 1e6 ? (bits / 1e6).toFixed(1) + ' Mbps' : Math.round(bits / 1e3) + ' kbps'; }
@@ -407,50 +415,58 @@
     var total = Math.floor(ms / 1000), h = Math.floor(total / 3600), m = Math.floor(total % 3600 / 60), sec = total % 60;
     return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(sec).padStart(2, '0');
   }
+  function liveCells() { return qsa('.rc-live-cell'); }
+  function setAllLive(kind, text) {
+    liveCells().forEach(function(cell) { cell.innerHTML = ''; cell.appendChild(pill(kind, text)); });
+  }
   function renderLive(status) {
-    live.innerHTML = '';
-    if (!status.running) { live.appendChild(el('p', 'rc-hint', t('live_not_running'))); return; }
-    if (!status.available) { live.appendChild(el('p', 'rc-hint', t('live_unavailable', { error: status.error ? ' (' + status.error + ')' : '' }))); return; }
-    status.inputs.forEach(function(input) {
-      var card = el('div', 'rc-live-card');
-      var head = el('div', 'rc-live-head');
-      head.appendChild(el('b', '', (input.name || input.id) + ' (' + input.port + ')'));
+    var note = qs('.rc-live-updated');
+    if (!status.running) { setAllLive('off', t('live_stopped')); if (note) note.textContent = t('live_not_running'); return; }
+    if (!status.available) { setAllLive('off', '?'); if (note) note.textContent = t('live_unavailable', { error: status.error ? ' (' + status.error + ')' : '' }); return; }
+    var byId = {};
+    status.inputs.forEach(function(input) { byId[input.id] = input; });
+    liveCells().forEach(function(cell) {
+      var input = byId[cell.getAttribute('data-input-id')];
+      cell.innerHTML = '';
+      if (!input) { cell.appendChild(el('span', 'rc-hint', t('live_after_save'))); return; }
       var publishing = input.streams.filter(function(stream) { return stream.publishing; });
-      head.appendChild(publishing.length ? pill('live', t('live_receiving')) : pill('off', t('live_no_signal')));
-      head.appendChild(el('span', 'rc-hint', t('live_pushes', { n: input.pushes })));
-      card.appendChild(head);
+      cell.appendChild(publishing.length ? pill('live', t('live_receiving')) : pill('off', t('live_no_signal')));
       publishing.forEach(function(stream) {
-        var facts = [t('live_stream_name', { name: stream.name }), formatBitrate(stream.bw_in), t('live_uptime', { time: formatDuration(stream.time_ms) })];
-        if (stream.width) facts.push(stream.width + '×' + stream.height + (stream.fps ? ' @ ' + stream.fps + ' fps' : ''));
-        if (stream.video_codec || stream.audio_codec) facts.push([stream.video_codec, stream.audio_codec].filter(Boolean).join(' / '));
-        card.appendChild(el('div', 'rc-live-facts', facts.join(' · ')));
+        var facts = [formatBitrate(stream.bw_in)];
+        if (stream.width) facts.push(stream.width + '×' + stream.height + (stream.fps ? '@' + stream.fps : ''));
+        if (stream.video_codec || stream.audio_codec) facts.push([stream.video_codec, stream.audio_codec].filter(Boolean).join('/'));
+        facts.push(formatDuration(stream.time_ms));
+        var line = el('div', 'rc-live-facts', facts.join(' · '));
+        line.title = t('live_stream_name', { name: stream.name });
+        cell.appendChild(line);
       });
-      live.appendChild(card);
     });
-    live.appendChild(el('p', 'rc-hint', t('live_updated', { time: new Date().toLocaleTimeString() })));
+    if (note) note.textContent = t('live_updated', { time: new Date().toLocaleTimeString() });
   }
   function pollLive() {
-    if (!live || !document.body.contains(root)) return;
-    var panel = qs('#rc-panel-monitoring');
-    if (panel && panel.classList.contains('rc-active') && !document.hidden) {
-      fetch(live.getAttribute('data-url'), { credentials: 'same-origin', cache: 'no-store' })
+    if (!liveSource || !document.body.contains(root)) return;
+    if (!document.hidden) {
+      fetch(liveSource.getAttribute('data-url'), { credentials: 'same-origin', cache: 'no-store' })
         .then(function(response) { if (!response.ok) throw new Error(response.status); return response.json(); })
         .then(renderLive)
-        .catch(function() { live.innerHTML = ''; live.appendChild(el('p', 'rc-hint', t('live_unavailable', { error: '' }))); });
+        .catch(function() { setAllLive('off', '?'); var note = qs('.rc-live-updated'); if (note) note.textContent = t('live_unavailable', { error: '' }); });
     }
     setTimeout(pollLive, 5000);
   }
-  if (live) {
-    pollLive();
-    qsa('.rc-tab').forEach(function(tab) {
-      tab.addEventListener('click', function() { if (tab.getAttribute('data-tab') === 'monitoring') setTimeout(function() { if (live) fetchOnce(); }, 0); });
-    });
-  }
-  function fetchOnce() {
-    fetch(live.getAttribute('data-url'), { credentials: 'same-origin', cache: 'no-store' })
-      .then(function(response) { return response.json(); }).then(renderLive).catch(function() {});
-  }
+  pollLive();
+
+  // The sticky save bar needs the page's own background colour (themes differ).
+  (function() {
+    var node = root;
+    while (node && node.nodeType === 1) {
+      var color = getComputedStyle(node).backgroundColor;
+      if (color && color !== 'transparent' && !/rgba\(.*,\s*0\)$/.test(color)) { root.style.setProperty('--rc-page-bg', color); return; }
+      node = node.parentNode;
+    }
+  })();
 
   qsa('.rc-group').forEach(function(group) { updateGroup(group); });
-  if (qsa('.rc-group').length === 1) setGroupOpen(qs('.rc-group'), true);
+  // Open the enabled groups (or the first one) so their destinations are visible.
+  var enabledGroups = qsa('.rc-group').filter(groupEnabled);
+  (enabledGroups.length ? enabledGroups : qsa('.rc-group').slice(0, 1)).forEach(function(group) { setGroupOpen(group, true); });
 })();

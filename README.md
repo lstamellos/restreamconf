@@ -13,12 +13,15 @@ A Webmin/Virtualmin GPL module for configuring multiple incoming RTMP ingest por
 
 ## Using the configuration page
 
-The page has three tabs.
+Everything needed day to day is on one page. The controls use the Webmin theme's own buttons, tables and messages, so they follow the light and dark palettes of Authentic and other themes. On/off settings are switches.
 
-**Incoming.** Each input has a name, a public hostname and a unique RTMP port. The *Encoder (OBS) settings* column shows the Server URL and a stream key to enter in OBS, each with a copy button; any stream key name works.
+**Restreamer bar.** At the top: whether the restreamer is running, with **Start**, **Restart** and **Stop** buttons and a **Diagnostics** button that opens the detailed checks (`dashboard.cgi`). Stop also disables start at boot, so a stopped restreamer stays stopped after a reboot until you start it again.
 
-**Destinations.** Destinations are grouped. Each group header has an on/off switch, a coloured status (for example *2/3 active*) and buttons to edit the group, add a destination or remove the group; click the group name to expand it. For each destination you choose:
+**Incoming stream inputs.** Each input has a name, a public hostname and a unique RTMP port. The *Encoder (OBS) settings* column shows the Server URL and a stream key to enter in OBS, each with a copy button; any stream key name works. The *Live signal* column shows, refreshed every 5 seconds, whether the input is receiving and the bitrate, resolution, frame rate, codecs and uptime.
 
+**Outgoing destinations.** Destinations are grouped. Each group header has an on/off switch, a coloured status (for example *2/3 active*) and buttons to edit the group, add a destination or remove the group; click the group name to expand it. Enabled groups start expanded. For each destination you choose:
+
+- whether it is **enabled** (switch);
 - the **input** it restreams;
 - a **platform preset** (YouTube, YouTube RTMPS, Facebook Live, Twitch, Kick) that fills in the ingest URL, or *Custom URL*;
 - the **stream URL**; the protocol (RTMP or RTMPS) is detected from the URL;
@@ -26,13 +29,11 @@ The page has three tabs.
 
 Each row shows one coloured status: *Active*, *Disabled*, *Group disabled*, *No URL* or *Will be removed*.
 
-**Monitoring.** Shows whether the restreamer is running and whether it starts at boot, with **Start**, **Restart** and **Stop** buttons, a live status card per input refreshed every 5 seconds, and an overview of the saved configuration. Stop also disables start at boot, so a stopped restreamer stays stopped after a reboot until you start it again.
-
-**Saving.** Fields are checked in the browser as you type (hostnames, ports, duplicate ports, URLs, unsafe characters) and saving is blocked until they are fixed. Any change shows an *unsaved changes* bar, and the browser warns before leaving the page. Removing an input, destination or group only marks it until you save, so it can be undone. **Save and apply** (the main button) saves and applies the configuration to the running restreamer; **Save only** writes the files without restarting anything. After saving you return to the same tab, and a banner lists what was done and highlights any failure. Stream keys are masked in every message and monitoring view.
+**Saving.** Fields are checked in the browser as you type (hostnames, ports, duplicate ports, URLs, unsafe characters) and saving is blocked until they are fixed. Any change shows an *unsaved changes* bar, and the browser warns before leaving the page. Removing an input, destination or group only marks it until you save, so it can be undone. **Save and apply** (the main button) saves and applies the configuration to the running restreamer; **Save only** writes the files without restarting anything. After saving, a banner on the same page lists what was done and highlights any failure. Stream keys are masked in every message and monitoring view.
 
 ## Live monitoring
 
-The isolated nginx also listens on `127.0.0.1:18080` (setting `stat_port`) and serves the nginx-rtmp `rtmp_stat` page there. It is reachable from the server itself only. `status.cgi` reads it and returns JSON for the Monitoring tab, and `dashboard.cgi` shows the same summary. Set `stat_port` to `0` to turn this off. Incoming ports may not use the statistics port or the local RTMPS tunnel ports.
+The isolated nginx also listens on `127.0.0.1:18080` (setting `stat_port`) and serves the nginx-rtmp `rtmp_stat` page there. It is reachable from the server itself only. `status.cgi` reads it and returns JSON for the *Live signal* column, and `dashboard.cgi` shows the same summary. Set `stat_port` to `0` to turn this off. Incoming ports may not use the statistics port or the local RTMPS tunnel ports.
 
 nginx-rtmp reports what each input is receiving; it does not report whether each outgoing push is connected, so destinations show their configured state.
 
@@ -74,7 +75,7 @@ The generated RTMP configuration creates one RTMP server listener for each confi
 
 ## Multiple incoming inputs
 
-The Incoming tab can define multiple RTMP ingest points. Each input stores a name, public hostname, and unique port. The first input is also written to the legacy `incoming_host` and `incoming_port` keys for backward compatibility, while all inputs are stored as `input=` records in the module stream database.
+The *Incoming stream inputs* section can define multiple RTMP ingest points. Each input stores a name, public hostname, and unique port. The first input is also written to the legacy `incoming_host` and `incoming_port` keys for backward compatibility, while all inputs are stored as `input=` records in the module stream database.
 
 Each outgoing stream row has an **Input** selector. When service files are generated, nginx creates one RTMP `server` block per input port and only emits `push` directives for destinations assigned to that input. This lets one module instance accept multiple independent OBS ingest URLs and restream each one to a different set of destinations.
 
@@ -118,14 +119,14 @@ The module includes `dashboard.cgi` for a standalone monitoring view and `virtua
 - each individually disabled or group-disabled outgoing stream as inactive;
 - the isolated RTMP nginx master state (read from its PID file) and the stunnel4 service state when available through `systemctl`.
 
-Stream keys are masked in every monitoring view (module dashboard, Monitoring tab and the Virtualmin dashboard section).
+Stream keys are masked in every monitoring view (configuration page, module dashboard and the Virtualmin dashboard section).
 
 ## Changelog
 
 ### 0.2
 
-- New configuration page: hidden stream keys, platform presets, automatic protocol detection, coloured status, group on/off switches, undo for removals, unsaved-changes warning, in-browser validation, OBS settings with copy buttons, and results shown on the same page.
-- Start, Stop and Restart controls, and live monitoring from nginx-rtmp statistics.
+- New single-page configuration screen that uses the Webmin theme's own controls (light and dark palettes), with switches for groups and destinations: hidden stream keys, platform presets, automatic protocol detection, coloured status, group on/off switches, undo for removals, unsaved-changes warning, in-browser validation, OBS settings with copy buttons, and results shown on the same page.
+- Start, Stop and Restart controls, and a live signal column per input from nginx-rtmp statistics; detailed checks are under Diagnostics.
 - Greek translation.
 - The isolated nginx runs as the `restreamconf-nginx` systemd service and starts at boot.
 - Fixes: the isolated nginx could not load the RTMP module on Debian/Ubuntu, its prefix directory was not created on fresh installs, and it failed on hosts with IPv6 disabled.

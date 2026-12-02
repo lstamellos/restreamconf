@@ -16,4 +16,4 @@ if ($action eq 'start' || $action eq 'restart') {
     push(@messages, restreamconf_apply_services($data));
 }
 restreamconf_save_result($action, @messages);
-&redirect('index.cgi?saved=1&tab=monitoring');
+&redirect('index.cgi?saved=1');
