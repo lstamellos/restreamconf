@@ -14,3 +14,4 @@ nginx_service=Deprecated compatibility setting; host nginx.service is never rest
 local_rtmp_host=Local RTMPS tunnel bind host,0
 local_rtmps_base_port=First local RTMPS tunnel port,0
 application=Incoming nginx RTMP application name,0
+nginx_unit=systemd service name for the isolated restream nginx master,0

@@ -152,7 +152,7 @@ for (my $i = 0; $i < $input_rows; $i++) {
 }
 print '</tbody></table>';
 print &ui_hidden('input_rows', $input_rows);
-print '<p>Application name: <code>' . &html_escape($config{'application'} || 'live') . '</code></p>';
+print '<p>Application name: <code>' . &html_escape(restreamconf_application()) . '</code></p>';
 print '</section>';
 
 print '<section class="rc-tab-panel" role="tabpanel" id="rc-panel-destinations" aria-labelledby="rc-tab-destinations">';
