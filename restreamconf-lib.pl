@@ -9,6 +9,31 @@ our $module_config_directory ||= $config_directory;
 our $DEFAULT_INCOMING_PORT = 1935;
 our $DEFAULT_INCOMING_HOST = hostname() || 'localhost';
 
+sub restreamconf_read_module_file {
+    # Read a static asset (CSS/JS) shipped with the module so it can be
+    # printed inline; Webmin themes load pages over AJAX.
+    my ($file) = @_;
+    return '' if (!defined($file) || $file !~ /^[A-Za-z0-9_.-]+$/);
+    my $dir = $module_root_directory || '.';
+    open(my $fh, '<', "$dir/$file") || open($fh, '<', "./$file") || return '';
+    my $content = do { local $/; <$fh> };
+    close($fh);
+    return $content;
+}
+
+sub restreamconf_js_text {
+    # Strings used by restreamconf.js, taken from the js_* language keys.
+    require JSON::PP;
+    my %js;
+    foreach my $key (keys(%text)) {
+        next if ($key !~ /^js_(.+)$/);
+        $js{$1} = $text{$key};
+    }
+    my $json = JSON::PP->new->canonical(1)->encode(\%js);
+    $json =~ s/</\\u003c/g;
+    return $json;
+}
+
 sub restreamconf_config_path {
     return $config{'streams_file'} || "$module_config_directory/streams.conf";
 }

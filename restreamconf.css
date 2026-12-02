@@ -1,0 +1,29 @@
+.rc-shell { max-width: 1280px; }
+.rc-intro { line-height: 1.5; max-width: 920px; }
+.rc-btn { cursor: pointer; white-space: nowrap; }
+.rc-tabs { display: flex; flex-wrap: wrap; gap: .25em; margin: 1em 0; }
+.rc-tab[aria-selected="true"] { font-weight: bold; text-decoration: underline; }
+.rc-tab-panel { display: none; }
+.rc-tab-panel.rc-active { display: block; }
+.rc-section-title { align-items: center; display: flex; gap: .5em; justify-content: space-between; margin: 0 0 .75em; }
+.rc-section-title h3 { margin-bottom: 0; }
+.rc-group { margin: 1em 0; padding: .25em; }
+.rc-group-summary { align-items: center; display: flex; gap: .75em; justify-content: space-between; padding: .35em; }
+.rc-group-heading { align-items: center; display: flex; flex-wrap: wrap; gap: .5em; min-width: 0; }
+.rc-group-title { font-weight: bold; }
+.rc-toggle { background: none; border: 0; cursor: pointer; font-size: 1.1em; padding: 0 .25em; transition: transform .15s; }
+.rc-group.rc-open .rc-toggle { transform: rotate(90deg); }
+.rc-group-body { display: none; padding: .5em .25em .25em; }
+.rc-group.rc-open .rc-group-body { display: block; }
+.rc-badge, .rc-stream-count { font-size: .9em; }
+.rc-badge:empty { display: none; }
+.rc-name-with-badges { align-items: center; display: flex; flex-wrap: wrap; gap: .35em; }
+.rc-group-tools, .rc-toolbar, .rc-row-tools { align-items: center; display: flex; flex-wrap: wrap; gap: .35em; }
+.rc-group-fields { align-items: center; display: flex; flex-wrap: wrap; gap: .75em 1.25em; margin-bottom: .75em; }
+.rc-table { width: 100%; }
+.rc-table th, .rc-table td { padding: .35em; vertical-align: middle; }
+.rc-table input[type="text"], .rc-table input[type="password"] { max-width: 100%; }
+.rc-center { text-align: center; }
+.rc-monitor-link { font-weight: bold; }
+.rc-actions { display: flex; flex-wrap: wrap; gap: .5em; margin: 1.25em 0; }
+@media (max-width: 760px) { .rc-table { display: block; overflow-x: auto; } }

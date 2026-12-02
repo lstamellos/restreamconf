@@ -1,0 +1,156 @@
+(function() {
+  'use strict';
+  var root = document.getElementById('rc-root');
+  if (!root || root.getAttribute('data-ready')) return;
+  root.setAttribute('data-ready', '1');
+  var T = window.RC_TEXT || {};
+
+  function t(key, vars) {
+    var value = T[key] || key;
+    Object.keys(vars || {}).forEach(function(name) { value = value.split('{' + name + '}').join(vars[name]); });
+    return value;
+  }
+  function qs(selector, scope) { return (scope || root).querySelector(selector); }
+  function qsa(selector, scope) { return Array.prototype.slice.call((scope || root).querySelectorAll(selector)); }
+  function field(scope, prefix) { return qs('[name^="' + prefix + '"]', scope); }
+  function val(scope, prefix) { var el = field(scope, prefix); return el ? String(el.value || '').trim() : ''; }
+  function counter(name) { return qs('input[name="' + name + '"]'); }
+  function uniqueId(prefix) { return prefix + '_' + Date.now() + '_' + Math.floor(Math.random() * 100000); }
+
+  function fromTemplate(id, replacements) {
+    var html = document.getElementById(id).innerHTML;
+    Object.keys(replacements).forEach(function(key) { html = html.split(key).join(replacements[key]); });
+    var holder = document.createElement(id === 'rc-tpl-group' ? 'div' : 'tbody');
+    holder.innerHTML = html.trim();
+    return holder.firstElementChild;
+  }
+  function nextIndex(name) { var el = counter(name); var index = Number(el.value || 0); el.value = index + 1; return String(index); }
+
+  // Tabs
+  function activateTab(name) {
+    qsa('.rc-tab').forEach(function(tab) { tab.setAttribute('aria-selected', tab.getAttribute('data-tab') === name ? 'true' : 'false'); });
+    qsa('.rc-tab-panel').forEach(function(panel) { panel.classList.toggle('rc-active', panel.id === 'rc-panel-' + name); });
+    var hidden = counter('tab');
+    if (hidden) hidden.value = name;
+  }
+
+  // Inputs
+  function inputRows() { return qsa('.rc-input-row'); }
+  function currentInputOptions() {
+    var options = [];
+    inputRows().forEach(function(row) {
+      var name = val(row, 'input_name_'), host = val(row, 'input_host_'), port = val(row, 'input_port_');
+      if (!name && !host && !port) return;
+      options.push({ value: field(row, 'input_id_').value, label: (name || t('input_default_name')) + ' (' + (port || '-') + ')' });
+    });
+    return options;
+  }
+  function refreshInputSelects() {
+    var options = currentInputOptions();
+    qsa('select[name^="input_"]').forEach(function(select) {
+      var selected = select.value;
+      select.innerHTML = '';
+      options.forEach(function(option) {
+        var el = document.createElement('option');
+        el.value = option.value;
+        el.textContent = option.label;
+        select.appendChild(el);
+      });
+      if (options.some(function(option) { return option.value === selected; })) select.value = selected;
+    });
+  }
+  function updateEndpoint(row) {
+    var code = qs('.rc-endpoint code', row);
+    if (code) code.textContent = 'rtmp://' + (val(row, 'input_host_') || t('placeholder_host')) + ':' + (val(row, 'input_port_') || '1935') + '/' + (root.getAttribute('data-app') || 'live');
+  }
+  function addInput() {
+    var index = nextIndex('input_rows');
+    var row = fromTemplate('rc-tpl-input', { '__ROW__': index, '__ID__': uniqueId('input') });
+    qs('#rc-inputs').appendChild(row);
+    updateEndpoint(row);
+    refreshInputSelects();
+    field(row, 'input_name_').focus();
+  }
+
+  // Streams and groups
+  function rowHasContent(row) { return !!(val(row, 'name_') || val(row, 'url_') || val(row, 'key_')); }
+  function rowIsActive(row, groupEnabled) {
+    var enabled = field(row, 'enabled_');
+    return !!(groupEnabled && enabled && enabled.checked && val(row, 'url_'));
+  }
+  function setBadge(el, text) { if (el) el.textContent = text; }
+  function groupEnabled(group) { var el = field(group, 'group_enabled_'); return !el || el.checked; }
+  function updateGroup(group) {
+    if (!group) return;
+    var enabled = groupEnabled(group);
+    var rows = qsa('.rc-stream-row', group);
+    rows.forEach(function(row) {
+      var rowEnabled = !!(field(row, 'enabled_') || {}).checked;
+      setBadge(qs('.rc-enabled-badge', row), rowEnabled ? t('enabled') : t('disabled'));
+      setBadge(qs('.rc-active-badge', row), rowIsActive(row, enabled) ? t('active') : t('inactive'));
+    });
+    var filled = rows.filter(rowHasContent);
+    var summary = qs('.rc-group-summary', group);
+    setBadge(qs('.rc-group-title', summary), val(group, 'group_name_') || t('new_group', { n: Number(group.getAttribute('data-group-index')) + 1 }));
+    setBadge(qs('.rc-enabled-badge', summary), enabled ? t('enabled') : t('disabled'));
+    setBadge(qs('.rc-active-badge', summary), filled.some(function(row) { return rowIsActive(row, enabled); }) ? t('active') : t('inactive'));
+    setBadge(qs('.rc-stream-count', summary), t(filled.length === 1 ? 'stream_count_one' : 'stream_count', { n: filled.length }));
+  }
+  function setGroupOpen(group, open) {
+    group.classList.toggle('rc-open', open);
+    var toggle = qs('.rc-toggle', group);
+    if (toggle) toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+  }
+  function addStream(group) {
+    var index = nextIndex('rows');
+    var row = fromTemplate('rc-tpl-stream', { '__ROW__': index, '__ID__': uniqueId('stream'), '__GROUP__': group.getAttribute('data-group-id') });
+    qs('tbody', group).appendChild(row);
+    refreshInputSelects();
+    setGroupOpen(group, true);
+    updateGroup(group);
+    field(row, 'name_').focus();
+  }
+  function addGroup() {
+    var index = nextIndex('group_rows');
+    var group = fromTemplate('rc-tpl-group', { '__ROW__': index, '__GROUP__': uniqueId('group') });
+    qs('#rc-groups').appendChild(group);
+    addStream(group);
+    field(group, 'group_name_').focus();
+  }
+  function removeElement(el) {
+    var group = el.closest('.rc-group');
+    el.parentNode.removeChild(el);
+    if (group && group !== el) updateGroup(group);
+    refreshInputSelects();
+  }
+
+  root.addEventListener('click', function(event) {
+    var target = event.target.closest('button');
+    if (!target || !root.contains(target)) return;
+    var group = target.closest('.rc-group');
+    if (target.classList.contains('rc-tab')) activateTab(target.getAttribute('data-tab'));
+    else if (target.classList.contains('rc-add-input')) addInput();
+    else if (target.classList.contains('rc-add-group')) addGroup();
+    else if (target.classList.contains('rc-add-stream')) addStream(group);
+    else if (target.classList.contains('rc-toggle')) setGroupOpen(group, !group.classList.contains('rc-open'));
+    else if (target.classList.contains('rc-edit-group')) { setGroupOpen(group, true); field(group, 'group_name_').focus(); }
+    else if (target.classList.contains('rc-remove-stream')) removeElement(target.closest('.rc-stream-row'));
+    else if (target.classList.contains('rc-remove-group')) removeElement(group);
+    else if (target.classList.contains('rc-remove-input')) removeElement(target.closest('.rc-input-row'));
+    else return;
+    event.preventDefault();
+  });
+  root.addEventListener('input', function(event) {
+    var inputRow = event.target.closest('.rc-input-row');
+    if (inputRow) { updateEndpoint(inputRow); refreshInputSelects(); }
+    var group = event.target.closest('.rc-group');
+    if (group) updateGroup(group);
+  });
+  root.addEventListener('change', function(event) {
+    var group = event.target.closest('.rc-group');
+    if (group) updateGroup(group);
+  });
+
+  qsa('.rc-group').forEach(function(group) { updateGroup(group); });
+  if (qsa('.rc-group').length === 1) setGroupOpen(qs('.rc-group'), true);
+})();
