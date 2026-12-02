@@ -3,7 +3,6 @@
 require './restreamconf-lib.pl';
 
 &ReadParse();
-&ui_print_header(undef, $text{'save_title'} || 'Save Restream Configuration', '', undef, 1, 1);
 
 my $data = {
     inputs => [],
@@ -24,10 +23,11 @@ for (my $i = 0; $i < $input_rows; $i++) {
     $incoming_port =~ s/^\s+|\s+$//g;
     next if ($name eq '' && $incoming_host eq '' && $incoming_port eq '');
 
-    &error('Public incoming stream hostname is required for input ' . ($i + 1)) if ($incoming_host eq '');
-    &error('Public incoming stream hostname contains unsupported characters for input ' . ($i + 1)) if (!restreamconf_valid_host($incoming_host));
-    &error('Incoming stream port must be between 1 and 65535 for input ' . ($i + 1)) if (!restreamconf_valid_port($incoming_port));
-    &error('Incoming stream port ' . int($incoming_port) . ' is used by more than one input') if ($input_ports{int($incoming_port)});
+    &error(&restreamconf_text('err_input_host_required', $i + 1)) if ($incoming_host eq '');
+    &error(&restreamconf_text('err_input_host_chars', $i + 1)) if (!restreamconf_valid_host($incoming_host));
+    &error(&restreamconf_text('err_input_port_range', $i + 1)) if (!restreamconf_valid_port($incoming_port));
+    &error(&restreamconf_text('err_input_port_duplicate', int($incoming_port))) if ($input_ports{int($incoming_port)});
+    &error(&restreamconf_text('err_input_port_stat', int($incoming_port))) if (int($incoming_port) == restreamconf_stat_port());
 
     my $id = $in{"input_id_$i"} || restreamconf_new_id('input', $i);
     $id =~ s/[^A-Za-z0-9_.-]/_/g;
@@ -43,7 +43,7 @@ for (my $i = 0; $i < $input_rows; $i++) {
 }
 
 if (!@{$data->{'inputs'}}) {
-    &error('At least one incoming stream input is required');
+    &error($text{'err_no_inputs'});
 }
 $data->{'incoming_host'} = $data->{'inputs'}->[0]->{'incoming_host'};
 $data->{'incoming_port'} = $data->{'inputs'}->[0]->{'incoming_port'};
@@ -86,16 +86,30 @@ for (my $i = 0; $i < $rows; $i++) {
     $key =~ s/^\s+|\s+$//g;
     next if ($name eq '' && $url eq '' && $key eq '');
 
-    my $protocol = lc($in{"protocol_$i"} || 'rtmp');
-    &error("Invalid protocol for row " . ($i + 1)) if ($protocol ne 'rtmp' && $protocol ne 'rtmps');
     my $full_url = restreamconf_normalize_stream_url($url, '');
-    &error("Stream URL is required for row " . ($i + 1)) if ($full_url eq '');
-    &error("Stream URL for row " . ($i + 1) . " must start with $protocol://") if ($full_url !~ /^\Q$protocol\E:\/\//i);
-    &error("Stream URL for row " . ($i + 1) . " contains characters that are unsafe for nginx configuration") if ($full_url =~ /[\s;{}]/);
-    &error("Stream key for row " . ($i + 1) . " contains characters that are unsafe for nginx configuration") if ($key =~ /[\s;{}]/);
-    my $parsed = restreamconf_parse_rtmp_url(restreamconf_normalize_stream_url($url, $key));
-    &error("Stream URL for row " . ($i + 1) . " must include a valid RTMP or RTMPS host") if (!$parsed);
-    &error("Stream URL port for row " . ($i + 1) . " is outside the valid range") if (!restreamconf_valid_port($parsed->{'port'}));
+    &error(&restreamconf_text('err_url_required', $i + 1)) if ($full_url eq '');
+    # The protocol always follows the URL scheme.
+    &error(&restreamconf_text('err_url_scheme', $i + 1)) if ($full_url !~ /^(rtmps?|icecasts?):\/\//i);
+    my $protocol = lc($1);
+    &error(&restreamconf_text('err_url_unsafe', $i + 1)) if ($full_url =~ /[\s;{}]/);
+    my $audio = '';
+    if ($protocol =~ /^icecast/) {
+        # Icecast: the key field holds the source password, which only goes
+        # into a private settings file, so any printable character is allowed.
+        my $parsed = restreamconf_parse_icecast_url($url);
+        &error(&restreamconf_text('err_icecast_url', $i + 1)) if (!$parsed);
+        &error(&restreamconf_text('err_url_port', $i + 1)) if (!restreamconf_valid_port($parsed->{'port'}));
+        &error(&restreamconf_text('err_icecast_password', $i + 1)) if ($key eq '');
+        &error(&restreamconf_text('err_password_unsafe', $i + 1)) if ($key =~ /[\x00-\x1f\x7f]/);
+        $audio = $in{"audio_$i"} || '';
+        $audio = 'mp3_128' if (!restreamconf_valid_audio_format($audio));
+    }
+    else {
+        &error(&restreamconf_text('err_key_unsafe', $i + 1)) if ($key =~ /[\s;{}]/);
+        my $parsed = restreamconf_parse_rtmp_url(restreamconf_normalize_stream_url($url, $key));
+        &error(&restreamconf_text('err_url_host', $i + 1)) if (!$parsed);
+        &error(&restreamconf_text('err_url_port', $i + 1)) if (!restreamconf_valid_port($parsed->{'port'}));
+    }
 
     my $group_id = $in{"group_$i"} || '';
     $group_id =~ s/[^A-Za-z0-9_.-]/_/g;
@@ -129,6 +143,7 @@ for (my $i = 0; $i < $rows; $i++) {
         key => $key,
         group_id => $group_id,
         input_id => $input_id,
+        audio => $audio,
     });
 }
 
@@ -145,27 +160,23 @@ my @tunnel_ports = restreamconf_enabled_rtmps_local_ports($data);
 if (@tunnel_ports) {
     my %tunnel_ports = map { $_ => 1 } @tunnel_ports;
     foreach my $input (@{$data->{'inputs'}}) {
-        &error('Incoming stream port ' . $input->{'incoming_port'} . ' of "' . &html_escape($input->{'name'}) .
-               '" is reserved for local RTMPS tunnels (' . join(', ', @tunnel_ports) . '). Choose another port.')
+        &error(&restreamconf_text('err_input_port_tunnel', $input->{'incoming_port'}, &html_escape($input->{'name'}), join(', ', @tunnel_ports)))
             if ($tunnel_ports{$input->{'incoming_port'}});
     }
 }
 
 restreamconf_write_config($data);
-print '<p>Configuration saved.</p>';
 
-if (defined($in{'apply'})) {
-    print '<h3>Service apply results</h3><ul>';
-    my @messages = restreamconf_apply_services($data);
-    foreach my $message (@messages) {
-        print '<li>' . &html_escape($message) . '</li>';
-    }
-    print '</ul>';
+# Apply (or just regenerate the files), remember the outcome and go back to
+# the configuration page, which shows it in a banner.
+my $applied = defined($in{'apply'}) ? 1 : 0;
+my @messages;
+if ($applied) {
+    @messages = restreamconf_apply_services($data);
 }
 else {
     restreamconf_write_service_files($data);
-    print '<p>Generated nginx and stunnel4 configuration files. Restart services when ready, or use <b>Save and apply</b>.</p>';
 }
+restreamconf_save_result($applied, @messages);
 
-print '<p>' . &ui_link('index.cgi', 'Return to Restream Configuration') . '</p>';
-&ui_print_footer('', '');
+&redirect("index.cgi?saved=1");

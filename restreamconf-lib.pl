@@ -9,6 +9,93 @@ our $module_config_directory ||= $config_directory;
 our $DEFAULT_INCOMING_PORT = 1935;
 our $DEFAULT_INCOMING_HOST = hostname() || 'localhost';
 
+sub restreamconf_read_module_file {
+    # Read a static asset (CSS/JS) shipped with the module so it can be
+    # printed inline; Webmin themes load pages over AJAX.
+    my ($file) = @_;
+    return '' if (!defined($file) || $file !~ /^[A-Za-z0-9_.-]+$/);
+    my $dir = $module_root_directory || '.';
+    open(my $fh, '<', "$dir/$file") || open($fh, '<', "./$file") || return '';
+    my $content = do { local $/; <$fh> };
+    close($fh);
+    return $content;
+}
+
+sub restreamconf_js_text {
+    # Strings used by restreamconf.js, taken from the js_* language keys.
+    require JSON::PP;
+    my %js;
+    foreach my $key (keys(%text)) {
+        next if ($key !~ /^js_(.+)$/);
+        $js{$1} = $text{$key};
+    }
+    my $json = JSON::PP->new->canonical(1)->encode(\%js);
+    $json =~ s/</\\u003c/g;
+    return $json;
+}
+
+sub restreamconf_presets {
+    # Well-known ingest URLs; the user only needs to paste the stream key.
+    return (
+        { id => 'youtube', label => 'YouTube', url => 'rtmp://a.rtmp.youtube.com/live2' },
+        { id => 'youtube_rtmps', label => 'YouTube (RTMPS)', url => 'rtmps://a.rtmps.youtube.com:443/live2' },
+        { id => 'facebook', label => 'Facebook Live', url => 'rtmps://live-api-s.facebook.com:443/rtmp/' },
+        { id => 'twitch', label => 'Twitch', url => 'rtmp://live.twitch.tv/app' },
+        { id => 'kick', label => 'Kick', url => 'rtmps://fa723fc1b171.global-contribute.live-video.net:443/app/' },
+        { id => 'icecast', label => $text{'preset_icecast'} || 'Icecast (audio only)', url => 'icecast://' },
+    );
+}
+
+sub restreamconf_preset_for_url {
+    my ($url) = @_;
+    return '' if (!defined($url) || $url eq '');
+    return 'icecast' if (restreamconf_is_icecast_url($url));
+    (my $clean = $url) =~ s/\/+$//;
+    foreach my $preset (restreamconf_presets()) {
+        (my $preset_url = $preset->{'url'}) =~ s/\/+$//;
+        return $preset->{'id'} if (lc($clean) eq lc($preset_url));
+    }
+    return '';
+}
+
+sub restreamconf_result_path {
+    return ($module_config_directory || $config_directory || '/tmp') . '/last_result';
+}
+
+sub restreamconf_save_result {
+    # Remember what the last save/apply did, for the banner on index.cgi.
+    my ($applied, @messages) = @_;
+    my $action = ($applied && $applied =~ /^(start|stop|restart)$/) ? $applied : '';
+    my $path = restreamconf_result_path();
+    open(my $fh, '>', $path) || return;
+    print $fh "time=" . time() . "\n";
+    print $fh "applied=" . ($applied ? 1 : 0) . "\n";
+    print $fh "action=$action\n" if ($action);
+    print $fh "message=" . restreamconf_escape($_) . "\n" foreach (@messages);
+    close($fh);
+    chmod(0600, $path);
+}
+
+sub restreamconf_load_result {
+    my $path = restreamconf_result_path();
+    open(my $fh, '<', $path) || return undef;
+    my $result = { messages => [] };
+    while (my $line = <$fh>) {
+        chomp($line);
+        if ($line =~ /^(time|applied)=(\d+)$/) { $result->{$1} = $2; }
+        elsif ($line =~ /^action=(start|stop|restart)$/) { $result->{'action'} = $1; }
+        elsif ($line =~ /^message=(.*)$/) { push(@{$result->{'messages'}}, restreamconf_unescape($1)); }
+    }
+    close($fh);
+    return $result;
+}
+
+sub restreamconf_message_failed {
+    my ($message) = @_;
+    # Failure messages are stored with a leading '!'.
+    return ($message =~ /^!/) ? 1 : 0;
+}
+
 sub restreamconf_config_path {
     return $config{'streams_file'} || "$module_config_directory/streams.conf";
 }
@@ -228,6 +315,7 @@ sub restreamconf_read_config {
                 key => restreamconf_unescape($parts[5]),
                 group_id => restreamconf_unescape($parts[6] || ''),
                 input_id => restreamconf_unescape($parts[7] || ''),
+                audio => restreamconf_unescape($parts[8] || ''),
             });
         }
     }
@@ -275,6 +363,7 @@ sub restreamconf_write_config {
             restreamconf_escape($stream->{'key'}),
             restreamconf_escape($stream->{'group_id'} || restreamconf_default_group_id()),
             restreamconf_escape($stream->{'input_id'} || restreamconf_default_input_id()),
+            restreamconf_escape($stream->{'audio'} || ''),
         ) . "\n";
     }
     close($fh);
@@ -346,6 +435,199 @@ sub restreamconf_parse_rtmp_url {
         port => $3 || (lc($1) eq 'rtmps' ? 443 : 1935),
         path => $4 || '/',
     };
+}
+
+sub restreamconf_audio_formats {
+    # Audio sent to Icecast destinations: [ id, label ]. The first is the default.
+    return (
+        [ 'mp3_128', 'MP3 128 kbps' ],
+        [ 'mp3_192', 'MP3 192 kbps' ],
+        [ 'mp3_320', 'MP3 320 kbps' ],
+        [ 'aac_copy', $text{'audio_aac_copy'} || 'AAC (no re-encoding)' ],
+        [ 'aac_128', 'AAC 128 kbps' ],
+        [ 'opus_96', 'Opus 96 kbps (Ogg)' ],
+        [ 'vorbis_128', 'Vorbis 128 kbps (Ogg)' ],
+    );
+}
+
+sub restreamconf_valid_audio_format {
+    my ($format) = @_;
+    return 0 if (!defined($format));
+    return scalar(grep { $_->[0] eq $format } restreamconf_audio_formats()) ? 1 : 0;
+}
+
+sub restreamconf_is_icecast_url {
+    my ($url) = @_;
+    return (defined($url) && $url =~ /^\s*icecasts?:\/\//i) ? 1 : 0;
+}
+
+sub restreamconf_parse_icecast_url {
+    # icecast://[user@]host[:port]/mount, or icecasts:// for TLS. The source
+    # password is kept in the stream key field, never in the URL.
+    my ($url) = @_;
+    return undef if (!defined($url));
+    $url =~ s/^\s+|\s+$//g;
+    return undef if ($url !~ m!^(icecasts?)://(?:([A-Za-z0-9_.-]+)@)?([A-Za-z0-9_.-]+)(?::(\d+))?(/[A-Za-z0-9_.~/-]*[A-Za-z0-9_~-][A-Za-z0-9_.~/-]*)$!i);
+    my $tls = lc($1) eq 'icecasts' ? 1 : 0;
+    return {
+        protocol => lc($1),
+        tls => $tls,
+        user => $2 || 'source',
+        host => $3,
+        port => defined($4) ? int($4) : ($tls ? 443 : 8000),
+        mount => $5,
+    };
+}
+
+sub restreamconf_icecast_dir {
+    return restreamconf_safe_path($config{'icecast_dir'}, '/var/lib/restreamconf/icecast');
+}
+
+sub restreamconf_ffmpeg_path {
+    my $path = restreamconf_safe_path($config{'ffmpeg_path'}, '');
+    return ($path && -x $path) ? $path : restreamconf_find_command('ffmpeg');
+}
+
+sub restreamconf_icecast_script {
+    my $dir = $module_root_directory || '.';
+    $dir = Cwd::abs_path($dir) if ($dir !~ /^\//) && eval { require Cwd; 1 };
+    return "$dir/icecast-push.pl";
+}
+
+sub restreamconf_worker_account {
+    # The nginx worker (and so the Icecast sender it starts) runs as this
+    # user; it must be able to read the destination settings files.
+    my $user = $config{'worker_user'} || 'nobody';
+    return () if ($user !~ /^[A-Za-z0-9_.-]+$/);
+    my @pw = getpwnam($user);
+    return () if (!@pw);
+    my $group = getgrgid($pw[3]);
+    return () if (!defined($group) || $group !~ /^[A-Za-z0-9_.-]+$/);
+    return ($user, $pw[2], $pw[3], $group);
+}
+
+sub restreamconf_icecast_streams {
+    # Enabled Icecast destinations: [ stream, parsed URL ].
+    my ($data) = @_;
+    my @streams;
+    foreach my $stream (@{$data->{'streams'} || []}) {
+        next if (!restreamconf_stream_active($data, $stream));
+        next if (!restreamconf_is_icecast_url($stream->{'url'}));
+        my $parsed = restreamconf_parse_icecast_url($stream->{'url'});
+        push(@streams, [ $stream, $parsed ]) if ($parsed);
+    }
+    return @streams;
+}
+
+sub restreamconf_icecast_file {
+    my ($stream, $suffix) = @_;
+    my $id = $stream->{'id'} || 'stream';
+    $id =~ s/[^A-Za-z0-9_.-]/_/g;
+    return restreamconf_icecast_dir() . "/$id.$suffix";
+}
+
+sub restreamconf_write_icecast_files {
+    # One settings file per enabled Icecast destination, readable by the
+    # nginx worker group only. Files of removed destinations are deleted.
+    my ($data) = @_;
+    my $dir = restreamconf_icecast_dir();
+    my @streams = restreamconf_icecast_streams($data);
+    my (undef, undef, $gid) = restreamconf_worker_account();
+    if (@streams) {
+        make_dir($dir, 0770, 1) if (!-d $dir);
+        chown(0, $gid, $dir) if (defined($gid));
+        chmod(0770, $dir);
+    }
+    return if (!-d $dir);
+    my %keep;
+    my $ffmpeg = restreamconf_ffmpeg_path() || 'ffmpeg';
+    my $verify = (defined($config{'icecast_tls_verify'}) && $config{'icecast_tls_verify'} =~ /^(0|no|false)$/i) ? 0 : 1;
+    foreach my $entry (@streams) {
+        my ($stream, $parsed) = @{$entry};
+        my $path = restreamconf_icecast_file($stream, 'conf');
+        my %settings = (
+            host => $parsed->{'host'}, port => $parsed->{'port'}, mount => $parsed->{'mount'},
+            tls => $parsed->{'tls'}, tls_verify => $verify, user => $parsed->{'user'},
+            password => $stream->{'key'}, format => restreamconf_valid_audio_format($stream->{'audio'}) ? $stream->{'audio'} : 'mp3_128',
+            name => $stream->{'name'}, ffmpeg => $ffmpeg,
+            status => restreamconf_icecast_file($stream, 'status'), log => restreamconf_icecast_file($stream, 'log'),
+        );
+        my $old_umask = umask(027);
+        if (open(my $fh, '>', $path)) {
+            print $fh "# Managed by Webmin/Virtualmin Restream Configuration.\n";
+            print $fh "$_=" . restreamconf_escape($settings{$_}) . "\n" foreach (sort(keys(%settings)));
+            close($fh);
+            chown(0, $gid, $path) if (defined($gid));
+            chmod(0640, $path);
+        }
+        umask($old_umask);
+        $keep{$path} = 1;
+    }
+    opendir(my $dh, $dir) || return;
+    foreach my $file (readdir($dh)) {
+        next if ($file !~ /^([A-Za-z0-9_.-]+)\.conf$/);
+        my $path = "$dir/$file";
+        next if ($keep{$path});
+        restreamconf_remove_generated_file($path);
+    }
+    closedir($dh);
+}
+
+sub restreamconf_icecast_state {
+    # What the sender last reported for a destination.
+    my ($stream) = @_;
+    my %status;
+    if (open(my $fh, '<', restreamconf_icecast_file($stream, 'status'))) {
+        while (my $line = <$fh>) {
+            chomp($line);
+            $status{$1} = $2 if ($line =~ /^(state|pid|time|message)=(.*)$/);
+        }
+        close($fh);
+    }
+    my $state = $status{'state'} || 'idle';
+    my $alive = ($status{'pid'} && $status{'pid'} =~ /^\d+$/ && kill(0, $status{'pid'})) ? 1 : 0;
+    $state = 'idle' if ($state eq 'stopped' || ($state eq 'connected' && !$alive));
+    # An error is only current while the sender is (re)trying.
+    $state = 'idle' if ($state eq 'error' && !$alive && time() - ($status{'time'} || 0) > 90);
+    return { state => $state, since => int($status{'time'} || 0), message => $status{'message'} || '' };
+}
+
+sub restreamconf_icecast_listeners {
+    # Listener count of a mountpoint, from the server's public status page.
+    # Returns undef when the server does not publish it. Cached for 15 s.
+    my ($parsed) = @_;
+    my $scheme = $parsed->{'tls'} ? 'https' : 'http';
+    my $key = "$parsed->{host}_$parsed->{port}";
+    $key =~ s/[^A-Za-z0-9_.-]/_/g;
+    my $cache = restreamconf_icecast_dir() . "/listeners-$key.json";
+    require JSON::PP;
+    my $json;
+    if (-r $cache && time() - (stat($cache))[9] < 15 && open(my $fh, '<', $cache)) {
+        $json = do { local $/; <$fh> };
+        close($fh);
+    }
+    else {
+        require HTTP::Tiny;
+        my $response = HTTP::Tiny->new(timeout => 3, agent => 'restreamconf (Webmin)', verify_SSL => 0)
+            ->get("$scheme://$parsed->{host}:$parsed->{port}/status-json.xsl");
+        $json = $response->{'success'} ? $response->{'content'} : '';
+        if (-d restreamconf_icecast_dir() && open(my $fh, '>', $cache)) {
+            print $fh $json;
+            close($fh);
+        }
+    }
+    return undef if (!$json);
+    my $decoded = eval { JSON::PP->new->relaxed(1)->decode($json) };
+    return undef if (!$decoded || ref($decoded) ne 'HASH' || ref($decoded->{'icestats'}) ne 'HASH');
+    my $sources = $decoded->{'icestats'}->{'source'};
+    $sources = [ $sources ] if (ref($sources) eq 'HASH');
+    return undef if (ref($sources) ne 'ARRAY');
+    foreach my $source (@{$sources}) {
+        next if (ref($source) ne 'HASH' || !$source->{'listenurl'});
+        my ($path) = $source->{'listenurl'} =~ m!^\w+://[^/]+(/.*)$!;
+        return int($source->{'listeners'} || 0) if (defined($path) && $path eq $parsed->{'mount'});
+    }
+    return undef;
 }
 
 sub restreamconf_stream_local_port {
@@ -440,6 +722,11 @@ sub restreamconf_nginx_conf {
     my $rtmps_index = 0;
     my $isolated = restreamconf_isolated_nginx();
     my $conf = "# Managed by Webmin/Virtualmin Restream Configuration.\n";
+    # Icecast destinations need ffmpeg; without it they are left out (apply warns).
+    my $icecast_ok = restreamconf_icecast_streams($data) && restreamconf_ffmpeg_path() ? 1 : 0;
+    my ($worker_user, undef, undef, $worker_group) = restreamconf_worker_account();
+    my $perl = restreamconf_find_command('perl') || '/usr/bin/perl';
+    my $icecast_script = restreamconf_icecast_script();
 
     if ($isolated) {
         my $pid_path = restreamconf_nginx_pid_path();
@@ -447,6 +734,7 @@ sub restreamconf_nginx_conf {
         $conf .= "# Standalone RTMP-only nginx config. Do not include this file from the host web nginx config.\n" .
                  "# This keeps Virtualmin and other website nginx configuration files untouched.\n" .
                  "include /etc/nginx/modules-enabled/*.conf;\n" .
+                 ($icecast_ok && $worker_user ? "user $worker_user $worker_group;\n" : '') .
                  "worker_processes 1;\n" .
                  "pid $pid_path;\n" .
                  "error_log $error_log warn;\n" .
@@ -472,16 +760,25 @@ sub restreamconf_nginx_conf {
                  "        application $app {\n" .
                  "            live on;\n" .
                  "            record off;\n";
+        my $exec_lines = '';
 
         foreach my $stream (@{$data->{'streams'} || []}) {
             next if (!restreamconf_stream_active($data, $stream));
             next if (($stream->{'input_id'} || restreamconf_default_input_id()) ne $input_id);
-            my $url = restreamconf_normalize_stream_url($stream->{'url'}, $stream->{'key'});
-            my $parsed = restreamconf_parse_rtmp_url($url);
-            next if (!$parsed);
             my $group = restreamconf_stream_group($data, $stream);
             my $label = ($group->{'name'} ? $group->{'name'} . ' / ' : '') . ($stream->{'name'} || $stream->{'id'} || 'stream');
             $label =~ s/[\r\n#]/ /g;
+            if (restreamconf_is_icecast_url($stream->{'url'})) {
+                # The audio goes out through ffmpeg; the settings file holds the
+                # server and password, so neither appears here or in ps.
+                next if (!$icecast_ok || !restreamconf_parse_icecast_url($stream->{'url'}));
+                $exec_lines .= "            exec_push $perl $icecast_script " . restreamconf_icecast_file($stream, 'conf') .
+                               " rtmp://127.0.0.1:$incoming_port/$app/\$name; # $label to Icecast\n";
+                next;
+            }
+            my $url = restreamconf_normalize_stream_url($stream->{'url'}, $stream->{'key'});
+            my $parsed = restreamconf_parse_rtmp_url($url);
+            next if (!$parsed);
             if ($parsed->{'protocol'} eq 'rtmps') {
                 my $local_port = restreamconf_stream_local_port($rtmps_index++);
                 $conf .= "            push rtmp://$local_host:$local_port$parsed->{'path'}; # $label via stunnel4\n";
@@ -491,12 +788,123 @@ sub restreamconf_nginx_conf {
             }
         }
 
+        # Stop the senders cleanly (and their ffmpeg) when the publisher leaves.
+        $conf .= "            exec_kill_signal term;\n" . $exec_lines if ($exec_lines);
         $conf .= "        }\n" .
                  "    }\n";
     }
 
     $conf .= "}\n";
+
+    # Local-only HTTP listener for live statistics (Monitoring tab).
+    my $stat_port = restreamconf_stat_port();
+    if ($stat_port) {
+        $conf .= "\n# Live statistics for the Webmin module; listens on localhost only.\n" .
+                 "http {\n" .
+                 "    access_log off;\n" .
+                 "    server {\n" .
+                 "        listen 127.0.0.1:$stat_port;\n" .
+                 "        location /stat {\n" .
+                 "            rtmp_stat all;\n" .
+                 "            allow 127.0.0.1;\n" .
+                 "            deny all;\n" .
+                 "        }\n" .
+                 "    }\n" .
+                 "}\n";
+    }
     return $conf;
+}
+
+sub restreamconf_stat_port {
+    # 0 disables live statistics.
+    my $port = defined($config{'stat_port'}) && $config{'stat_port'} ne '' ? $config{'stat_port'} : 18080;
+    return restreamconf_valid_port($port) ? int($port) : 0;
+}
+
+sub restreamconf_fetch_stat_xml {
+    my $port = restreamconf_stat_port();
+    return (undef, 'disabled') if (!$port);
+    require IO::Socket::INET;
+    my $sock = IO::Socket::INET->new(PeerAddr => '127.0.0.1', PeerPort => $port, Proto => 'tcp', Timeout => 3)
+        || return (undef, 'not reachable');
+    $sock->timeout(3) if ($sock->can('timeout'));
+    print $sock "GET /stat HTTP/1.0\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
+    my $response = '';
+    local $SIG{'ALRM'} = sub { die "timeout\n" };
+    eval {
+        alarm(5);
+        while (my $line = <$sock>) { $response .= $line; last if (length($response) > 4_000_000); }
+        alarm(0);
+    };
+    alarm(0);
+    close($sock);
+    return (undef, 'timeout') if ($@);
+    my ($head, $body) = split(/\r?\n\r?\n/, $response, 2);
+    return (undef, 'bad response') if (!defined($head) || $head !~ /^HTTP\/\S+\s+200/);
+    return ($body, undef);
+}
+
+sub restreamconf_xml_value {
+    my ($xml, $tag) = @_;
+    return ($xml =~ /<\Q$tag\E>([^<]*)<\/\Q$tag\E>/) ? $1 : undef;
+}
+
+sub restreamconf_live_status {
+    # Parse nginx-rtmp's /stat XML into one entry per configured input
+    # (server blocks are generated in input order).
+    my ($data) = @_;
+    $data = restreamconf_normalize_groups(restreamconf_normalize_inputs($data));
+    my $app = restreamconf_application();
+    my ($xml, $error) = restreamconf_fetch_stat_xml();
+    my $result = { available => $xml ? 1 : 0, error => $error, inputs => [] };
+    my @servers = $xml ? ($xml =~ /<server>(.*?)<\/server>/gs) : ();
+    my @inputs = @{$data->{'inputs'} || []};
+    for (my $i = 0; $i < @inputs; $i++) {
+        my $input = $inputs[$i];
+        my $entry = { id => $input->{'id'}, name => $input->{'name'}, port => $input->{'incoming_port'}, streams => [] };
+        my $server = $servers[$i] || '';
+        foreach my $application ($server =~ /<application>(.*?)<\/application>/gs) {
+            next if ((restreamconf_xml_value($application, 'name') || '') ne $app);
+            foreach my $stream ($application =~ /<stream>(.*?)<\/stream>/gs) {
+                my @clients = ($stream =~ /<client>(.*?)<\/client>/gs);
+                my $publishing = grep { /<publishing\/>/ } @clients;
+                my $video = ($stream =~ /<video>(.*?)<\/video>/s) ? $1 : '';
+                my $audio = ($stream =~ /<audio>(.*?)<\/audio>/s) ? $1 : '';
+                push(@{$entry->{'streams'}}, {
+                    name => restreamconf_xml_value($stream, 'name'),
+                    time_ms => int(restreamconf_xml_value($stream, 'time') || 0),
+                    bw_in => int(restreamconf_xml_value($stream, 'bw_in') || 0),
+                    bw_out => int(restreamconf_xml_value($stream, 'bw_out') || 0),
+                    bytes_in => int(restreamconf_xml_value($stream, 'bytes_in') || 0),
+                    publishing => ($publishing || $stream =~ /<publishing\/>/) ? 1 : 0,
+                    clients => int(restreamconf_xml_value($stream, 'nclients') || scalar(@clients)),
+                    width => int(restreamconf_xml_value($video, 'width') || 0),
+                    height => int(restreamconf_xml_value($video, 'height') || 0),
+                    fps => restreamconf_xml_value($video, 'frame_rate') || '',
+                    video_codec => restreamconf_xml_value($video, 'codec') || '',
+                    audio_codec => restreamconf_xml_value($audio, 'codec') || '',
+                });
+            }
+        }
+        my $pushes = 0;
+        foreach my $stream (@{$data->{'streams'} || []}) {
+            $pushes++ if (restreamconf_stream_active($data, $stream) && ($stream->{'input_id'} || '') eq $input->{'id'});
+        }
+        $entry->{'pushes'} = $pushes;
+        push(@{$result->{'inputs'}}, $entry);
+    }
+    # Icecast destinations report their own connection state.
+    $result->{'destinations'} = [];
+    foreach my $entry (restreamconf_icecast_streams($data)) {
+        my ($stream, $parsed) = @{$entry};
+        my $state = restreamconf_icecast_state($stream);
+        $state->{'id'} = $stream->{'id'};
+        $state->{'message'} = restreamconf_mask_keys_in_text($data, $state->{'message'});
+        $state->{'listeners'} = restreamconf_icecast_listeners($parsed) if ($state->{'state'} eq 'connected');
+        push(@{$result->{'destinations'}}, $state);
+    }
+    $result->{'running'} = restreamconf_nginx_running_pid() ? 1 : 0;
+    return $result;
 }
 
 sub restreamconf_stunnel_conf {
@@ -625,6 +1033,8 @@ sub restreamconf_write_service_files {
         print $legacy_nginx "# Legacy no-op include: restreaming now runs in isolated nginx.\n";
         close($legacy_nginx);
     }
+
+    restreamconf_write_icecast_files($data);
 
     my $stunnel_conf = restreamconf_stunnel_conf($data);
     if (defined($stunnel_conf)) {
@@ -850,20 +1260,20 @@ sub restreamconf_apply_nginx_unit {
         close($fh);
     }
     if ($current ne $content) {
-        open(my $fh, '>', $unit_path) || return ("isolated nginx: failed to write $unit_path: $!");
+        open(my $fh, '>', $unit_path) || return ("!" . &restreamconf_text('msg_unit_write_failed', $unit_path, $!));
         print $fh $content;
         close($fh);
         restreamconf_command_output('systemctl', 'daemon-reload');
-        push(@messages, "isolated nginx: wrote $unit_path");
+        push(@messages, &restreamconf_text('msg_unit_written', $unit_path));
     }
 
     my ($code, $out) = restreamconf_command_output('systemctl', 'enable', "$unit.service");
-    push(@messages, "isolated nginx: " . ($code ? "enabling at boot failed - $out" : 'enabled at boot'));
+    push(@messages, $code ? "!" . &restreamconf_text('msg_nginx_enable_failed', $out) : $text{'msg_nginx_enabled'});
 
     my (undef, $state) = restreamconf_command_output('systemctl', 'is-active', "$unit.service");
     if ($state eq 'active') {
         ($code, $out) = restreamconf_command_output('systemctl', 'reload', "$unit.service");
-        push(@messages, "isolated nginx: " . ($code ? "reload failed - $out" : 'reloaded'));
+        push(@messages, $code ? "!" . &restreamconf_text('msg_nginx_reload_failed', $out) : $text{'msg_nginx_reloaded'});
         return @messages;
     }
 
@@ -876,11 +1286,49 @@ sub restreamconf_apply_nginx_unit {
         for (my $i = 0; $i < 25 && kill(0, $old_pid); $i++) {
             select(undef, undef, undef, 0.2);
         }
-        push(@messages, "isolated nginx: stopped master started outside systemd (PID $old_pid)");
+        push(@messages, &restreamconf_text('msg_nginx_took_over', $old_pid));
     }
 
     ($code, $out) = restreamconf_command_output('systemctl', 'start', "$unit.service");
-    push(@messages, "isolated nginx: " . ($code ? "start failed - $out" : 'started'));
+    push(@messages, $code ? "!" . &restreamconf_text('msg_nginx_start_failed', $out) : $text{'msg_nginx_started'});
+    return @messages;
+}
+
+sub restreamconf_nginx_running_pid {
+    # PID of the isolated master if it is running, otherwise 0.
+    my $pid = restreamconf_read_pid(restreamconf_nginx_pid_path());
+    return 0 if (!$pid || !kill(0, $pid));
+    my $command = restreamconf_pid_command($pid);
+    return ($command eq '' || $command =~ /^nginx/) ? $pid : 0;
+}
+
+sub restreamconf_stop_services {
+    # Stop the isolated RTMP nginx master. With systemd the unit is also
+    # disabled, so a stopped restreamer stays stopped after a reboot.
+    my $nginx_path = $config{'nginx_conf'} || '/etc/nginx/restreamconf/nginx.conf';
+    my @messages;
+    my $pid = restreamconf_nginx_running_pid();
+    if (restreamconf_has_systemd()) {
+        my $unit = restreamconf_nginx_unit_name() . '.service';
+        my ($code, $out) = restreamconf_command_output('systemctl', 'disable', '--now', $unit);
+        push(@messages, $code ? "!" . &restreamconf_text('msg_nginx_stop_failed', $out) : $text{'msg_nginx_stopped_disabled'});
+    }
+    elsif ($pid) {
+        my ($code, $out) = restreamconf_command_output('nginx', '-s', 'quit', restreamconf_nginx_command_args($nginx_path));
+        push(@messages, $code ? "!" . &restreamconf_text('msg_nginx_stop_failed', $out) : $text{'msg_nginx_stopped'});
+    }
+    else {
+        push(@messages, $text{'msg_nginx_already_stopped'});
+    }
+    # A master started outside systemd, or one that ignored the quit signal.
+    $pid = restreamconf_nginx_running_pid();
+    if ($pid) {
+        restreamconf_command_output('nginx', '-s', 'quit', restreamconf_nginx_command_args($nginx_path));
+        for (my $i = 0; $i < 25 && restreamconf_nginx_running_pid(); $i++) {
+            select(undef, undef, undef, 0.2);
+        }
+        push(@messages, '!' . &restreamconf_text('msg_nginx_not_stopped', $pid)) if (restreamconf_nginx_running_pid());
+    }
     return @messages;
 }
 
@@ -896,7 +1344,7 @@ sub restreamconf_apply_services {
     my @nginx_args = restreamconf_nginx_command_args($nginx_path);
     ($code, $out) = restreamconf_command_output('nginx', '-t', @nginx_args);
     if ($code) {
-        push(@messages, "isolated nginx: config test failed - $out");
+        push(@messages, "!" . &restreamconf_text('msg_nginx_test_failed', $out));
     }
     elsif (restreamconf_has_systemd()) {
         push(@messages, restreamconf_apply_nginx_unit($nginx_path));
@@ -905,36 +1353,51 @@ sub restreamconf_apply_services {
         ($code, $out) = restreamconf_command_output('nginx', '-s', 'reload', @nginx_args);
         if ($code) {
             ($code, $out) = restreamconf_command_output('nginx', @nginx_args);
-            push(@messages, "isolated nginx: " . ($code ? "start failed after reload failed - $out" : "started after reload failed"));
+            push(@messages, $code ? "!" . &restreamconf_text('msg_nginx_start_failed', $out) : $text{'msg_nginx_started'});
         }
         else {
-            push(@messages, 'isolated nginx: reloaded');
+            push(@messages, $text{'msg_nginx_reloaded'});
         }
     }
     else {
         ($code, $out) = restreamconf_command_output('nginx', @nginx_args);
-        push(@messages, "isolated nginx: " . ($code ? "start failed - $out" : "started"));
+        push(@messages, $code ? "!" . &restreamconf_text('msg_nginx_start_failed', $out) : $text{'msg_nginx_started'});
     }
-    push(@messages, 'isolated nginx: no systemd found, so it will not start automatically after a reboot') if (!restreamconf_has_systemd());
+    push(@messages, $text{'msg_no_systemd'}) if (!restreamconf_has_systemd());
+    if (my @icecast = restreamconf_icecast_streams($data)) {
+        push(@messages, restreamconf_ffmpeg_path() ? &restreamconf_text('msg_icecast_ready', scalar(@icecast))
+                                                   : '!' . $text{'msg_ffmpeg_missing'});
+    }
 
     if (restreamconf_enabled_rtmps_streams($data)) {
         restreamconf_command_output('systemctl', 'stop', $stunnel_service);
         restreamconf_command_output('systemctl', 'kill', '-s', 'KILL', $stunnel_service);
         my @released_ports = restreamconf_release_stunnel_ports($data);
         ($code, $out) = restreamconf_command_output('systemctl', 'start', $stunnel_service);
-        my $result = $code ? "start failed - $out" : "started";
+        push(@messages, $code ? "!" . &restreamconf_text('msg_stunnel_start_failed', $stunnel_service, $out) : &restreamconf_text('msg_stunnel_started', $stunnel_service));
         # RTMPS destinations need the tunnels after a reboot as well.
         if (!$code && restreamconf_has_systemd()) {
             my ($enable_code, $enable_out) = restreamconf_command_output('systemctl', 'enable', $stunnel_service);
-            $result .= $enable_code ? "; enabling at boot failed - $enable_out" : '; enabled at boot';
+            push(@messages, $enable_code ? "!" . &restreamconf_text('msg_stunnel_enable_failed', $stunnel_service, $enable_out) : &restreamconf_text('msg_stunnel_enabled', $stunnel_service));
         }
-        $result .= "; released stale listeners on ports " . join(', ', @released_ports) if (@released_ports);
-        push(@messages, "$stunnel_service: $result");
+        push(@messages, &restreamconf_text('msg_stunnel_released', join(', ', @released_ports))) if (@released_ports);
     }
     else {
-        push(@messages, "$stunnel_service: skipped (no enabled RTMPS destinations)");
+        push(@messages, &restreamconf_text('msg_stunnel_skipped', $stunnel_service));
     }
-    return @messages;
+    # nginx error output can quote push URLs; never show the stream keys.
+    return map { restreamconf_mask_keys_in_text($data, $_) } @messages;
+}
+
+sub restreamconf_mask_keys_in_text {
+    my ($data, $value) = @_;
+    foreach my $stream (sort { length($b->{'key'} || '') <=> length($a->{'key'} || '') } @{$data->{'streams'} || []}) {
+        my $key = $stream->{'key'};
+        next if (!defined($key) || length($key) < 3);
+        my $masked = restreamconf_mask_key($key);
+        $value =~ s/\Q$key\E/$masked/g;
+    }
+    return $value;
 }
 
 
@@ -963,7 +1426,7 @@ sub restreamconf_command_output {
 
 sub restreamconf_nginx_include_status {
     my $nginx_path = $config{'nginx_conf'} || '/etc/nginx/restreamconf/nginx.conf';
-    return 'host nginx config is not managed by this module' if (restreamconf_isolated_nginx());
+    return $text{'diag_host_not_managed'} if (restreamconf_isolated_nginx());
     my $main_conf = restreamconf_nginx_main_conf_path();
     return 'main nginx config is not readable' if (!$main_conf || !-r $main_conf);
     open(my $fh, '<', $main_conf) || return "failed to read $main_conf: $!";
@@ -983,29 +1446,49 @@ sub restreamconf_render_diagnostics {
     my @nginx_args = restreamconf_nginx_command_args($nginx_path);
     my ($nginx_test_code, $nginx_test_out) = restreamconf_command_output('nginx', '-t', @nginx_args);
 
-    my $html = '<h3>Diagnostics</h3>';
-    $html .= '<p>Use this section to locate where stunnel RTMPS forwarding stops: nginx config loading, incoming listener, local RTMP push target generation, stunnel configuration, or stunnel listener ports.</p>';
-    $html .= &ui_columns_start([ 'Check', 'Result' ], 100);
-    $html .= &ui_columns_row([ 'RTMPS delivery method', 'stunnel4 local TLS tunnels' ]);
-    $html .= &ui_columns_row([ 'nginx mode', 'isolated standalone RTMP nginx' ]);
-    $html .= &ui_columns_row([ 'nginx prefix', &html_escape(restreamconf_nginx_prefix()) ]);
-    $html .= &ui_columns_row([ 'Generated nginx RTMP config', &html_escape((-r $nginx_path ? "$nginx_path readable" : "$nginx_path missing or unreadable")) ]);
-    $html .= &ui_columns_row([ 'Host nginx config', &html_escape(restreamconf_nginx_include_status()) ]);
-    $html .= &ui_columns_row([ 'nginx -t', &html_escape(($nginx_test_code == 0 ? 'OK' : "FAILED ($nginx_test_code)") . ($nginx_test_out ? ": $nginx_test_out" : '')) ]);
+    my $html = '<h3>' . $text{'diag_title'} . '</h3>';
+    $html .= '<p>' . $text{'diag_intro'} . '</p>';
+    $html .= &ui_columns_start([ $text{'diag_check'}, $text{'diag_result'} ], 100);
+    $html .= &ui_columns_row([ $text{'diag_rtmps_method'}, $text{'diag_rtmps_method_value'} ]);
+    $html .= &ui_columns_row([ $text{'diag_nginx_mode'}, $text{'diag_nginx_mode_value'} ]);
+    $html .= &ui_columns_row([ $text{'diag_nginx_prefix'}, &html_escape(restreamconf_nginx_prefix()) ]);
+    $html .= &ui_columns_row([ $text{'diag_nginx_conf'}, &html_escape(&restreamconf_text(-r $nginx_path ? 'diag_readable' : 'diag_missing', $nginx_path)) ]);
+    $html .= &ui_columns_row([ $text{'diag_host_nginx'}, &html_escape(restreamconf_nginx_include_status()) ]);
+    $html .= &ui_columns_row([ 'nginx -t', &html_escape(($nginx_test_code == 0 ? 'OK' : &restreamconf_text('diag_failed_code', $nginx_test_code)) . ($nginx_test_out ? ": $nginx_test_out" : '')) ]);
     foreach my $input (@{$data->{'inputs'} || []}) {
         my $incoming_port = int($input->{'incoming_port'} || $DEFAULT_INCOMING_PORT);
         my @incoming_pids = restreamconf_listening_pids_for_port($incoming_port);
         my $input_name = $input->{'name'} || $input->{'id'} || 'input';
-        $html .= &ui_columns_row([ 'Incoming RTMP listener PIDs: ' . &html_escape($input_name), &html_escape(@incoming_pids ? join(', ', sort { $a <=> $b } @incoming_pids) : "none found on port $incoming_port") ]);
+        $html .= &ui_columns_row([ &html_escape(&restreamconf_text('diag_listener', $input_name)), &html_escape(@incoming_pids ? join(', ', sort { $a <=> $b } @incoming_pids) : &restreamconf_text('diag_no_listener', $incoming_port)) ]);
     }
-    $html .= &ui_columns_row([ 'Enabled RTMPS outputs', &html_escape(scalar(@rtmps)) ]);
-    $html .= &ui_columns_row([ 'Generated stunnel config', &html_escape((-r $stunnel_path ? "$stunnel_path readable" : "$stunnel_path missing or unreadable")) ]);
-    $html .= &ui_columns_row([ 'stunnel local ports', &html_escape(@ports ? join(', ', @ports) : '-') ]);
+    $html .= &ui_columns_row([ $text{'diag_rtmps_count'}, &html_escape(scalar(@rtmps)) ]);
+    $html .= &ui_columns_row([ $text{'diag_stunnel_conf'}, &html_escape(&restreamconf_text(-r $stunnel_path ? 'diag_readable' : 'diag_missing', $stunnel_path)) ]);
+    $html .= &ui_columns_row([ $text{'diag_stunnel_ports'}, &html_escape(@ports ? join(', ', @ports) : '-') ]);
+    my @icecast = restreamconf_icecast_streams($data);
+    my $ffmpeg = restreamconf_ffmpeg_path();
+    $html .= &ui_columns_row([ $text{'diag_icecast_count'}, &html_escape(scalar(@icecast)) ]);
+    $html .= &ui_columns_row([ 'ffmpeg', &html_escape($ffmpeg || $text{'diag_ffmpeg_missing'}) ]);
     $html .= &ui_columns_end();
 
+    if (@icecast) {
+        $html .= '<h4>' . $text{'diag_icecast_title'} . '</h4>';
+        $html .= &ui_columns_start([ $text{'st_name'}, $text{'diag_icecast_target'}, $text{'diag_icecast_state'} ], 100);
+        my %labels = map { $_->[0] => $_->[1] } restreamconf_audio_formats();
+        foreach my $entry (@icecast) {
+            my ($stream, $parsed) = @{$entry};
+            my $state = restreamconf_icecast_state($stream);
+            my $target = ($parsed->{'tls'} ? 'https' : 'http') . "://$parsed->{host}:$parsed->{port}$parsed->{mount} (" .
+                         ($labels{$stream->{'audio'} || ''} || $labels{'mp3_128'}) . ')';
+            my $state_text = &restreamconf_text('icecast_state_' . $state->{'state'}, restreamconf_mask_keys_in_text($data, $state->{'message'}));
+            $html .= &ui_columns_row([ &html_escape($stream->{'name'} || $stream->{'id'}), &html_escape($target), &html_escape($state_text) ]);
+        }
+        $html .= &ui_columns_end();
+        $html .= '<p class="rc-hint">' . &html_escape(&restreamconf_text('diag_icecast_logs', restreamconf_icecast_dir())) . '</p>';
+    }
+
     if (@rtmps) {
-        $html .= '<h4>Generated RTMPS forwarding targets</h4>';
-        $html .= &ui_columns_start([ 'Name', 'Generated action' ], 100);
+        $html .= '<h4>' . $text{'diag_targets'} . '</h4>';
+        $html .= &ui_columns_start([ $text{'st_name'}, $text{'diag_action'} ], 100);
         my $rtmps_index = 0;
         foreach my $entry (@rtmps) {
             my ($stream, $parsed) = @{$entry};
@@ -1013,7 +1496,7 @@ sub restreamconf_render_diagnostics {
             my $path = $parsed->{'path'};
             my $key = $stream->{'key'} || '';
             $path =~ s/\/\Q$key\E$/'\/' . restreamconf_mask_key($key)/e if ($key ne '');
-            my $action = "nginx pushes to rtmp://$local_host:$local_port$path; stunnel connects to $parsed->{'host'}:$parsed->{'port'} with SNI";
+            my $action = &restreamconf_text('diag_action_value', "rtmp://$local_host:$local_port$path", "$parsed->{'host'}:$parsed->{'port'}");
             $html .= &ui_columns_row([ &html_escape($stream->{'name'} || $stream->{'id'} || 'stream'), &html_escape($action) ]);
         }
         $html .= &ui_columns_end();
@@ -1024,20 +1507,20 @@ sub restreamconf_render_diagnostics {
 
 sub restreamconf_isolated_nginx_status {
     my $pid_path = restreamconf_nginx_pid_path();
-    return 'inactive (not started)' . restreamconf_nginx_boot_state() if (!-s $pid_path);
-    open(my $fh, '<', $pid_path) || return 'unknown (PID file unreadable)';
+    return $text{'nginx_state_not_started'} . restreamconf_nginx_boot_state() if (!-s $pid_path);
+    open(my $fh, '<', $pid_path) || return $text{'nginx_state_unreadable'};
     my $pid = <$fh> || '';
     close($fh);
     $pid =~ s/\s+//g;
-    return 'unknown (invalid PID file)' if ($pid !~ /^\d+$/);
-    my $state = (kill(0, $pid) || -d "/proc/$pid") ? "active (PID $pid)" : 'inactive (stale PID file)';
+    return $text{'nginx_state_invalid'} if ($pid !~ /^\d+$/);
+    my $state = (kill(0, $pid) || -d "/proc/$pid") ? &restreamconf_text('nginx_state_active', $pid) : $text{'nginx_state_stale'};
     return $state . restreamconf_nginx_boot_state();
 }
 
 sub restreamconf_nginx_boot_state {
     return '' if (!restreamconf_has_systemd());
     my (undef, $enabled) = restreamconf_command_output('systemctl', 'is-enabled', restreamconf_nginx_unit_name() . '.service');
-    return ($enabled eq 'enabled') ? ', starts at boot' : ', does not start at boot (use Save and apply)';
+    return ($enabled eq 'enabled') ? ', ' . $text{'boot_enabled'} : ', ' . $text{'boot_disabled'};
 }
 
 sub restreamconf_mask_key {
@@ -1053,7 +1536,8 @@ sub restreamconf_display_stream_url {
     my $key = $stream->{'key'} || '';
     $url =~ s/^\s+|\s+$//g;
     $key =~ s/^\s+|\s+$//g;
-    return $url if ($key eq '');
+    # The Icecast password is never part of the URL.
+    return $url if ($key eq '' || restreamconf_is_icecast_url($url));
     my $masked = restreamconf_mask_key($key);
     # Hide the key whether it is stored separately or already in the URL.
     return $url =~ /\/\Q$key\E$/ ? substr($url, 0, length($url) - length($key)) . $masked
@@ -1068,30 +1552,61 @@ sub restreamconf_service_active {
     return $status || 'unknown';
 }
 
+sub restreamconf_status_html {
+    # Coloured status pill with inline styles, so it also renders on the
+    # Virtualmin dashboard where the module stylesheet is not loaded.
+    my ($kind, $label) = @_;
+    my %styles = (
+        live => 'background:rgba(40,167,69,.15);border:1px solid rgba(40,167,69,.6);color:#1e7e34',
+        warn => 'background:rgba(255,152,0,.15);border:1px solid rgba(255,152,0,.7);color:#a15c00',
+        off  => 'background:rgba(128,128,128,.12);border:1px solid rgba(128,128,128,.5);color:#6c757d',
+        info => 'background:rgba(0,123,255,.12);border:1px solid rgba(0,123,255,.5);color:#0056b3',
+    );
+    return '<span class="rc-status rc-st-' . $kind . '" style="' . ($styles{$kind} || $styles{'off'}) .
+           ';border-radius:1em;font-size:.85em;font-weight:bold;padding:.1em .65em;white-space:nowrap">' . &html_escape($label) . '</span>';
+}
+
+sub restreamconf_stream_status {
+    my ($data, $stream) = @_;
+    my $group = restreamconf_stream_group($data, $stream);
+    return ('live', $text{'status_active'}) if (restreamconf_stream_active($data, $stream));
+    return ('off', $text{'status_disabled'}) if (!$stream->{'enabled'});
+    return ('warn', $text{'status_group_off'}) if (!$group->{'enabled'});
+    return ('warn', $text{'status_no_url'});
+}
+
 sub restreamconf_render_status_table {
     my ($data) = @_;
     $data = restreamconf_normalize_groups(restreamconf_normalize_inputs($data));
-    my $html = &ui_columns_start([ 'Type', 'Name', 'Status', 'Endpoint' ], 100);
+    my $html = &ui_columns_start([ $text{'st_type'}, $text{'st_name'}, $text{'st_status'}, $text{'st_endpoint'} ], 100);
     foreach my $input (@{$data->{'inputs'} || []}) {
-        $html .= &ui_columns_row([ 'Incoming', &html_escape($input->{'name'} || $input->{'id'} || 'RTMP ingest'), 'public ingest endpoint', &html_escape(restreamconf_incoming_endpoint($data, $input)) ]);
+        $html .= &ui_columns_row([ $text{'st_incoming'}, &html_escape($input->{'name'} || $input->{'id'}),
+                                   restreamconf_status_html('info', $text{'st_ingest'}), '<code>' . &html_escape(restreamconf_incoming_endpoint($data, $input)) . '</code>' ]);
     }
     foreach my $group (@{$data->{'groups'} || []}) {
-        my $group_state = $group->{'enabled'} ? 'enabled' : 'disabled';
-        $html .= &ui_columns_row([ 'Outgoing group', &html_escape($group->{'name'} || $group->{'id'}), $group_state, '-' ]);
+        my $group_state = $group->{'enabled'} ? restreamconf_status_html('live', $text{'status_enabled'}) : restreamconf_status_html('off', $text{'status_disabled'});
+        $html .= &ui_columns_row([ $text{'st_group'}, '<b>' . &html_escape($group->{'name'} || $group->{'id'}) . '</b>', $group_state, '' ]);
         foreach my $stream (@{$data->{'streams'} || []}) {
             next if (($stream->{'group_id'} || restreamconf_default_group_id()) ne $group->{'id'});
-            my $state = restreamconf_stream_active($data, $stream) ? 'active'
-                      : !$stream->{'enabled'} ? 'inactive'
-                      : !$group->{'enabled'} ? 'inactive (group disabled)'
-                      : 'inactive (no URL)';
+            my ($kind, $label) = restreamconf_stream_status($data, $stream);
             my $input = restreamconf_stream_input($data, $stream);
             my $endpoint = restreamconf_display_stream_url($stream);
-            my $input_name = $input->{'name'} || $input->{'id'} || 'input';
-            $html .= &ui_columns_row([ 'Outgoing', '&nbsp;&nbsp;' . &html_escape($stream->{'name'} || $stream->{'id'}), $state . ' from ' . &html_escape($input_name), &html_escape($endpoint || '-') ]);
+            my $input_name = $input->{'name'} || $input->{'id'};
+            $html .= &ui_columns_row([ $text{'st_outgoing'}, '&nbsp;&nbsp;' . &html_escape($stream->{'name'} || $stream->{'id'}),
+                                       restreamconf_status_html($kind, $label) . ' ' . &html_escape(&restreamconf_text('st_from', $input_name)),
+                                       '<code>' . &html_escape($endpoint || '-') . '</code>' ]);
         }
     }
     $html .= &ui_columns_end();
     return $html;
+}
+
+sub restreamconf_text {
+    # Like Webmin's &text(): replace $1, $2, ... in a language string.
+    my ($key, @args) = @_;
+    my $value = defined($text{$key}) ? $text{$key} : $key;
+    $value =~ s/\$(\d+)/defined($args[$1 - 1]) ? $args[$1 - 1] : "\$$1"/ge;
+    return $value;
 }
 
 1;

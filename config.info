@@ -15,3 +15,8 @@ local_rtmp_host=Local RTMPS tunnel bind host,0
 local_rtmps_base_port=First local RTMPS tunnel port,0
 application=Incoming nginx RTMP application name,0
 nginx_unit=systemd service name for the isolated restream nginx master,0
+stat_port=Local port for live statistics (localhost only; 0 disables),0
+icecast_dir=Folder for the Icecast destination settings, status and logs,0
+ffmpeg_path=Path to ffmpeg for Icecast destinations (empty = search PATH),0
+worker_user=User the restreamer workers and Icecast senders run as,0
+icecast_tls_verify=Check the TLS certificate of icecasts:// servers (1=yes, 0=no),0

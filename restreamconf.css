@@ -1,0 +1,92 @@
+/* Layout only; colours come from the Webmin theme wherever possible, and the
+   few custom colours are translucent so they work on light and dark themes. */
+.rc-shell { max-width: 1400px; }
+.rc-intro { line-height: 1.5; max-width: 980px; }
+.rc-section { margin: 1.25em 0 .5em; }
+.rc-section-title { align-items: center; display: flex; flex-wrap: wrap; gap: .5em; justify-content: space-between; margin: 0 0 .5em; }
+.rc-section-title h3 { margin: 0; }
+.rc-btn { white-space: nowrap; }
+.rc-btn .fa { opacity: .9; }
+.rc-hint { font-size: .85em; opacity: .7; }
+
+/* Tables */
+.rc-table { margin-bottom: .5em; width: 100%; }
+.rc-table th, .rc-table td { padding: .3em .4em !important; vertical-align: middle !important; }
+.rc-table input[type="text"], .rc-table input[type="password"] { max-width: 100%; }
+.rc-center { text-align: center; }
+@media (max-width: 900px) { .rc-table { display: block; overflow-x: auto; } }
+
+/* Status pills */
+.rc-status { border: 1px solid transparent; border-radius: 1em; display: inline-block; font-size: .82em; font-weight: 600; line-height: 1.5; padding: 0 .65em; white-space: nowrap; }
+.rc-status:empty { display: none; }
+.rc-st-live { background: rgba(46, 160, 67, .16); border-color: rgba(46, 160, 67, .55); color: #2ea043; }
+.rc-st-warn { background: rgba(210, 153, 34, .16); border-color: rgba(210, 153, 34, .6); color: #c58a14; }
+.rc-st-off { background: rgba(128, 128, 128, .14); border-color: rgba(128, 128, 128, .45); color: inherit; opacity: .8; }
+.rc-st-info { background: rgba(56, 139, 253, .14); border-color: rgba(56, 139, 253, .5); color: #388bfd; }
+
+/* Switch */
+.rc-switch { background: none; border: 0; cursor: pointer; display: inline-flex; line-height: 1; padding: 2px; vertical-align: middle; }
+.rc-switch:disabled { cursor: not-allowed; opacity: .5; }
+.rc-switch-track { background: rgba(128, 128, 128, .5); border-radius: 1em; display: inline-block; height: 18px; position: relative; transition: background .15s; width: 34px; }
+.rc-switch-track::after { background: #fff; border-radius: 50%; box-shadow: 0 1px 2px rgba(0, 0, 0, .35); content: ""; height: 14px; left: 2px; position: absolute; top: 2px; transition: left .15s; width: 14px; }
+.rc-switch[aria-checked="true"] .rc-switch-track { background: #2ea043; }
+.rc-switch[aria-checked="true"] .rc-switch-track::after { left: 18px; }
+.rc-switch:focus-visible { outline: 2px solid #388bfd; outline-offset: 1px; border-radius: 1em; }
+
+/* Restreamer status bar */
+.rc-controls { align-items: center; border: 1px solid rgba(128, 128, 128, .35); border-radius: 4px; display: flex; flex-wrap: wrap; gap: .5em 1em; justify-content: space-between; margin: .5em 0 1em; padding: .5em .75em; }
+.rc-controls-label, .rc-toolbar, .rc-group-tools, .rc-row-tools { align-items: center; display: inline-flex; flex-wrap: wrap; gap: .35em; }
+
+/* Inputs */
+.rc-obs-line { align-items: center; display: flex; flex-wrap: wrap; gap: .3em; margin: .1em 0; }
+.rc-obs-label { font-size: .85em; min-width: 5.5em; opacity: .75; }
+.rc-live-cell { min-width: 12em; }
+.rc-live-facts { font-size: .85em; margin-top: .2em; white-space: nowrap; }
+
+/* Destination groups */
+.rc-group { border: 1px solid rgba(128, 128, 128, .3); border-radius: 4px; margin: .5em 0; }
+.rc-group-summary { align-items: center; display: flex; flex-wrap: wrap; gap: .5em; justify-content: space-between; padding: .35em .5em; }
+.rc-group-heading { align-items: center; display: flex; flex-wrap: wrap; gap: .5em; min-width: 0; }
+.rc-group-title { cursor: pointer; font-weight: 600; }
+.rc-toggle { padding: 0 .25em !important; text-decoration: none !important; }
+.rc-toggle > * { display: inline-block; transition: transform .15s; }
+.rc-group.rc-open .rc-toggle > * { transform: rotate(90deg); }
+.rc-group-body { border-top: 1px solid rgba(128, 128, 128, .2); display: none; padding: .5em; }
+.rc-group.rc-open .rc-group-body { display: block; }
+.rc-group.rc-no-rows .rc-table thead { display: none; }
+.rc-group-fields { align-items: center; display: flex; flex-wrap: wrap; gap: .75em; margin-bottom: .5em; }
+.rc-name-with-badges { align-items: center; display: flex; flex-wrap: wrap; gap: .35em; }
+.rc-url-cell { align-items: center; display: inline-flex; flex-wrap: wrap; gap: .25em; }
+.rc-protocol { font-family: monospace; font-weight: bold; }
+.rc-secret { align-items: center; display: inline-flex; flex-wrap: wrap; gap: .25em; }
+.rc-secret input { flex: 1 1 8em; min-width: 8em; width: 9em; }
+.rc-reveal[aria-pressed="true"] { opacity: .6; }
+
+/* Removed (until saved) */
+.rc-deleted td, .rc-deleted .rc-group-summary, .rc-deleted-parent td { opacity: .5; text-decoration: line-through; }
+.rc-deleted .rc-row-tools, .rc-deleted .rc-group-tools { opacity: 1; text-decoration: none; }
+.rc-deleted .rc-group-tools button:not(.rc-undo) { display: none; }
+
+/* Validation */
+.rc-invalid { border-color: #e5534b !important; box-shadow: 0 0 0 1px #e5534b !important; }
+.rc-error { color: #e5534b; display: block; flex-basis: 100%; font-size: .85em; margin-top: .15em; }
+.rc-form-error { align-self: center; color: #e5534b; font-weight: 600; }
+.rc-form-error:empty { display: none; }
+
+/* Save bar */
+.rc-actions { align-items: center; display: flex; flex-wrap: wrap; gap: .5em; margin: 1em 0; }
+.rc-unsaved { color: #c58a14; display: none; font-weight: 600; }
+.rc-dirty .rc-unsaved { display: inline; }
+.rc-dirty .rc-actions { background: var(--rc-page-bg, transparent); border-top: 1px solid rgba(128, 128, 128, .35); bottom: 0; padding: .6em 0; position: sticky; z-index: 5; }
+
+/* Result banner */
+.rc-banner { max-width: 980px; }
+.rc-result-list { margin: .4em 0 0; padding-left: 1.3em; text-align: left; }
+.rc-failed { color: #e5534b; font-weight: 600; }
+
+/* Icecast destinations */
+.rc-audio { display: none; font-weight: normal; margin: .2em 0 0; }
+.rc-icecast .rc-audio { display: block; }
+.rc-audio select { max-width: 13em; }
+.rc-dest-live:empty { display: none; }
+.rc-shell .sr-only { border: 0; clip: rect(0, 0, 0, 0); height: 1px; margin: -1px; overflow: hidden; padding: 0; position: absolute; width: 1px; }

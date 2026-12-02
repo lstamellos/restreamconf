@@ -6,12 +6,12 @@ require 'restreamconf-lib.pl';
 
 sub feature_name
 {
-    return 'Restream Configuration';
+    return $text{'feature_name'};
 }
 
 sub feature_label
 {
-    return 'Enable RTMP/RTMPS restream configuration';
+    return $text{'feature_label'};
 }
 
 sub feature_suitable
@@ -59,7 +59,7 @@ sub feature_depends
 sub settings_links
 {
     return ( { 'link' => '/restreamconf/index.cgi',
-               'title' => 'Restream Configuration',
+               'title' => $text{'index_title'},
                'icon' => '/restreamconf/images/icon.gif',
                'cat' => 'services' } );
 }
@@ -70,11 +70,11 @@ sub theme_sections
     my $nginx = restreamconf_isolated_nginx_status();
     my $stunnel_service = restreamconf_safe_service_name($config{'stunnel_service'} || 'stunnel4', 'stunnel4');
     my $stunnel = restreamconf_service_active($stunnel_service);
-    my $html = '<div><b>RTMP nginx:</b> ' . &html_escape($nginx) .
+    my $html = '<div><b>' . $text{'dash_nginx'} . ':</b> ' . &html_escape($nginx) .
                ' &nbsp; <b>' . &html_escape($stunnel_service) . ':</b> ' . &html_escape($stunnel) . '</div>';
     $html .= restreamconf_render_status_table($data);
-    $html .= '<p><a href="/restreamconf/dashboard.cgi">View restream monitor</a></p>';
-    return ( { 'title' => 'RTMP/RTMPS Restream Status',
+    $html .= '<p><a href="/restreamconf/dashboard.cgi">' . $text{'feature_monitor_link'} . '</a></p>';
+    return ( { 'title' => $text{'feature_section_title'},
                'html' => $html,
                'status' => 1,
                'for_master' => 1,
