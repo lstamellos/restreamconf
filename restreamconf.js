@@ -186,8 +186,88 @@
     event.preventDefault();
     event.returnValue = '';
   });
+  // Client-side validation, mirroring the checks in save.cgi.
+  var validated = false;
+  function setError(input, message) {
+    var holder = input.parentNode;
+    var error = holder.querySelector('.rc-error');
+    input.classList.toggle('rc-invalid', !!message);
+    if (message) input.setAttribute('aria-invalid', 'true'); else input.removeAttribute('aria-invalid');
+    if (!message) { if (error) error.parentNode.removeChild(error); return; }
+    if (!error) {
+      error = document.createElement('span');
+      error.className = 'rc-error';
+      error.setAttribute('role', 'alert');
+      holder.appendChild(error);
+    }
+    error.textContent = message;
+  }
+  function validateInputs() {
+    var errors = [];
+    var ports = {};
+    var count = 0;
+    inputRows().forEach(function(row) {
+      var host = field(row, 'input_host_'), port = field(row, 'input_port_');
+      [host, port].forEach(function(el) { setError(el, ''); });
+      if (row.classList.contains('rc-deleted')) return;
+      if (!val(row, 'input_name_') && !host.value.trim() && !port.value.trim()) return;
+      count++;
+      if (!host.value.trim()) errors.push([host, t('err_host_required')]);
+      else if (!/^[A-Za-z0-9_.-]+$/.test(host.value.trim())) errors.push([host, t('err_host_chars')]);
+      var number = port.value.trim();
+      if (!/^\d+$/.test(number) || Number(number) < 1 || Number(number) > 65535) errors.push([port, t('err_port_range')]);
+      else if (ports[Number(number)]) errors.push([port, t('err_port_duplicate')]);
+      else ports[Number(number)] = true;
+    });
+    if (!count && inputRows().length) errors.push([field(inputRows()[0], 'input_host_'), t('err_no_inputs')]);
+    return errors;
+  }
+  function validateStreams() {
+    var errors = [];
+    qsa('.rc-stream-row').forEach(function(row) {
+      var url = field(row, 'url_'), key = field(row, 'key_');
+      setError(url, ''); setError(key, '');
+      if (row.classList.contains('rc-deleted') || row.classList.contains('rc-deleted-parent') || !rowHasContent(row)) return;
+      var value = url.value.trim();
+      var match = /^rtmps?:\/\/([^\/:]+)(?::(\d+))?(\/.*)?$/i.exec(value);
+      if (!value) errors.push([url, t('err_url_required')]);
+      else if (!/^rtmps?:\/\//i.test(value)) errors.push([url, t('err_url_scheme')]);
+      else if (/[\s;{}]/.test(value)) errors.push([url, t('err_unsafe')]);
+      else if (!match) errors.push([url, t('err_url_host')]);
+      else if (match[2] && (Number(match[2]) < 1 || Number(match[2]) > 65535)) errors.push([url, t('err_port_range')]);
+      if (/[\s;{}]/.test(key.value.trim())) errors.push([key, t('err_unsafe')]);
+    });
+    return errors;
+  }
+  function validate() {
+    var errors = validateInputs().concat(validateStreams());
+    errors.forEach(function(error) { setError(error[0], error[1]); });
+    return errors;
+  }
+  function revealField(input) {
+    var panel = input.closest('.rc-tab-panel');
+    if (panel) activateTab(panel.id.replace('rc-panel-', ''));
+    var group = input.closest('.rc-group');
+    if (group) setGroupOpen(group, true);
+    if (input.type === 'password') toggleSecret(input.parentNode.querySelector('.rc-reveal'));
+    input.focus();
+  }
+
   var form = qs('#rc-form');
-  if (form) form.addEventListener('submit', function() { dirty = false; });
+  if (form) form.addEventListener('submit', function(event) {
+    validated = true;
+    var errors = validate();
+    var summary = qs('.rc-form-error');
+    if (errors.length) {
+      event.preventDefault();
+      if (event.stopImmediatePropagation) event.stopImmediatePropagation();
+      if (summary) summary.textContent = t('err_summary', { n: errors.length });
+      revealField(errors[0][0]);
+      return false;
+    }
+    if (summary) summary.textContent = '';
+    dirty = false;
+  }, true);
 
   function toggleSecret(button) {
     var input = button.parentNode.querySelector('input');
@@ -255,7 +335,18 @@
     if (title && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); title.click(); }
   });
 
+  root.addEventListener('focusout', function(event) {
+    // Moving straight to a save button validates on submit instead; showing
+    // errors here would shift the layout and make the click miss the button.
+    if (event.relatedTarget && event.relatedTarget.type === 'submit') return;
+    if (event.target.matches && event.target.matches('[name^="input_host_"], [name^="input_port_"], [name^="url_"], [name^="key_"]')) {
+      var errors = validated ? validate() : (event.target.name.indexOf('input_') === 0 ? validateInputs() : validateStreams());
+      if (!validated) errors.forEach(function(error) { if (error[0] === event.target) setError(error[0], error[1]); });
+    }
+  });
+
   root.addEventListener('input', function(event) {
+    if (validated) validate();
     if (event.target.name !== 'tab') markDirty();
     if (event.target.name && event.target.name.indexOf('url_') === 0) detectPreset(event.target.closest('.rc-stream-row'));
     var inputRow = event.target.closest('.rc-input-row');

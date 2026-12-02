@@ -180,7 +180,7 @@ print restreamconf_render_status_table($data);
 print '<p><a class="rc-monitor-link" href="dashboard.cgi">' . $text{'monitoring_open_dashboard'} . '</a></p>';
 print '</section>';
 
-print '<div class="rc-actions"><span class="rc-unsaved" role="status">' . $text{'unsaved_changes'} . '</span>' .
+print '<div class="rc-actions"><span class="rc-unsaved" role="status">' . $text{'unsaved_changes'} . '</span><span class="rc-form-error" role="alert"></span>' .
       '<button type="submit" name="save" value="1" class="rc-btn">' . $text{'btn_save'} . '</button> ' .
       '<button type="submit" name="apply" value="1" class="rc-btn">' . $text{'btn_save_apply'} . '</button></div>';
 print &ui_form_end();
