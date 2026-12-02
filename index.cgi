@@ -64,6 +64,18 @@ sub rc_input_row_html {
     return $html . '</tr>';
 }
 
+sub rc_preset_select {
+    my ($row, $url) = @_;
+    my $current = restreamconf_preset_for_url($url);
+    my $html = '<select class="rc-preset" aria-label="' . rc_attr($text{'preset_label'}) . '" title="' . rc_attr($text{'preset_label'}) . '">';
+    $html .= '<option value="" data-url="">' . &html_escape($text{'preset_custom'}) . '</option>';
+    foreach my $preset (restreamconf_presets()) {
+        $html .= '<option value="' . rc_attr($preset->{'id'}) . '" data-url="' . rc_attr($preset->{'url'}) . '"' .
+                 ($current eq $preset->{'id'} ? ' selected' : '') . '>' . &html_escape($preset->{'label'}) . '</option>';
+    }
+    return $html . '</select>';
+}
+
 sub rc_stream_row_html {
     my ($row, $group_id, $stream) = @_;
     my $enabled = defined($stream->{'enabled'}) ? $stream->{'enabled'} : 1;
@@ -74,7 +86,7 @@ sub rc_stream_row_html {
              ' <span class="rc-badge rc-enabled-badge"></span> <span class="rc-badge rc-active-badge"></span></span></td>';
     $html .= '<td>' . rc_select("input_$row", $stream->{'input_id'}, rc_input_options()) . '</td>';
     $html .= '<td>' . rc_select("protocol_$row", $stream->{'protocol'} || 'rtmp', [ 'rtmp', 'RTMP' ], [ 'rtmps', 'RTMPS' ]) . '</td>';
-    $html .= '<td>' . rc_text_input("url_$row", $stream->{'url'}, 42) . '</td>';
+    $html .= '<td><span class="rc-url-cell">' . rc_preset_select($row, $stream->{'url'}) . rc_text_input("url_$row", $stream->{'url'}, 38, 'placeholder="rtmp://server/app"') . '</span></td>';
     $html .= '<td><span class="rc-secret"><input type="password" name="key_' . rc_attr($row) . '" value="' . rc_attr($stream->{'key'}) .
              '" size="22" autocomplete="new-password" spellcheck="false">' .
              '<button type="button" class="rc-btn rc-reveal" aria-pressed="false" title="' . rc_attr($text{'btn_show_key'}) . '" aria-label="' . rc_attr($text{'btn_show_key'}) . '">👁</button></span></td>';

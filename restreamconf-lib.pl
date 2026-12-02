@@ -34,6 +34,28 @@ sub restreamconf_js_text {
     return $json;
 }
 
+sub restreamconf_presets {
+    # Well-known ingest URLs; the user only needs to paste the stream key.
+    return (
+        { id => 'youtube', label => 'YouTube', url => 'rtmp://a.rtmp.youtube.com/live2' },
+        { id => 'youtube_rtmps', label => 'YouTube (RTMPS)', url => 'rtmps://a.rtmps.youtube.com:443/live2' },
+        { id => 'facebook', label => 'Facebook Live', url => 'rtmps://live-api-s.facebook.com:443/rtmp/' },
+        { id => 'twitch', label => 'Twitch', url => 'rtmp://live.twitch.tv/app' },
+        { id => 'kick', label => 'Kick', url => 'rtmps://fa723fc1b171.global-contribute.live-video.net:443/app/' },
+    );
+}
+
+sub restreamconf_preset_for_url {
+    my ($url) = @_;
+    return '' if (!defined($url) || $url eq '');
+    (my $clean = $url) =~ s/\/+$//;
+    foreach my $preset (restreamconf_presets()) {
+        (my $preset_url = $preset->{'url'}) =~ s/\/+$//;
+        return $preset->{'id'} if (lc($clean) eq lc($preset_url));
+    }
+    return '';
+}
+
 sub restreamconf_config_path {
     return $config{'streams_file'} || "$module_config_directory/streams.conf";
 }

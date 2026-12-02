@@ -151,13 +151,39 @@
     else return;
     event.preventDefault();
   });
+  // Platform presets fill the stream URL; editing the URL re-detects the preset.
+  function normalizeUrl(url) { return String(url || '').trim().replace(/\/+$/, '').toLowerCase(); }
+  function applyPreset(select) {
+    var row = select.closest('.rc-stream-row');
+    var option = select.options[select.selectedIndex];
+    var url = option.getAttribute('data-url');
+    if (!url) return;
+    field(row, 'url_').value = url;
+    var name = field(row, 'name_');
+    if (!name.value.trim()) name.value = option.textContent;
+    var key = field(row, 'key_');
+    if (key && !key.value) key.focus();
+  }
+  function detectPreset(row) {
+    var select = qs('.rc-preset', row);
+    if (!select) return;
+    var url = normalizeUrl(val(row, 'url_'));
+    var match = '';
+    Array.prototype.forEach.call(select.options, function(option) {
+      if (option.value && normalizeUrl(option.getAttribute('data-url')) === url) match = option.value;
+    });
+    select.value = match;
+  }
+
   root.addEventListener('input', function(event) {
+    if (event.target.name && event.target.name.indexOf('url_') === 0) detectPreset(event.target.closest('.rc-stream-row'));
     var inputRow = event.target.closest('.rc-input-row');
     if (inputRow) { updateEndpoint(inputRow); refreshInputSelects(); }
     var group = event.target.closest('.rc-group');
     if (group) updateGroup(group);
   });
   root.addEventListener('change', function(event) {
+    if (event.target.classList.contains('rc-preset')) applyPreset(event.target);
     var group = event.target.closest('.rc-group');
     if (group) updateGroup(group);
   });
