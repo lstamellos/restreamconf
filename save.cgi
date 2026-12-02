@@ -3,7 +3,6 @@
 require './restreamconf-lib.pl';
 
 &ReadParse();
-&ui_print_header(undef, $text{'save_title'} || 'Save Restream Configuration', '', undef, 1, 1);
 
 my $data = {
     inputs => [],
@@ -152,20 +151,18 @@ if (@tunnel_ports) {
 }
 
 restreamconf_write_config($data);
-print '<p>Configuration saved.</p>';
 
-if (defined($in{'apply'})) {
-    print '<h3>Service apply results</h3><ul>';
-    my @messages = restreamconf_apply_services($data);
-    foreach my $message (@messages) {
-        print '<li>' . &html_escape($message) . '</li>';
-    }
-    print '</ul>';
+# Apply (or just regenerate the files), remember the outcome and go back to
+# the configuration page, which shows it in a banner.
+my $applied = defined($in{'apply'}) ? 1 : 0;
+my @messages;
+if ($applied) {
+    @messages = restreamconf_apply_services($data);
 }
 else {
     restreamconf_write_service_files($data);
-    print '<p>Generated nginx and stunnel4 configuration files. Restart services when ready, or use <b>Save and apply</b>.</p>';
 }
+restreamconf_save_result($applied, @messages);
 
-print '<p>' . &ui_link('index.cgi', 'Return to Restream Configuration') . '</p>';
-&ui_print_footer('', '');
+my $tab = ($in{'tab'} || '') =~ /^(incoming|destinations|monitoring)$/ ? $1 : 'incoming';
+&redirect("index.cgi?saved=1&tab=$tab");

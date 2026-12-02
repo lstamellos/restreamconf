@@ -58,6 +58,24 @@ sub rc_copy_button {
     return '<button type="button" class="rc-btn rc-copy" data-copy="' . rc_attr($target) . '" title="' . rc_attr($text{'btn_copy'}) . '" aria-label="' . rc_attr($text{'btn_copy'}) . '">📋</button>';
 }
 
+sub rc_result_banner {
+    my $result = restreamconf_load_result();
+    return '' if (!$result || !$result->{'time'} || time() - $result->{'time'} > 600);
+    my @messages = @{$result->{'messages'}};
+    my $failed = grep { restreamconf_message_failed($_) } @messages;
+    my $kind = $failed ? 'error' : $result->{'applied'} ? 'ok' : 'info';
+    my $title = $failed ? $text{'result_failed'} : $result->{'applied'} ? $text{'result_applied'} : $text{'result_saved'};
+    my $html = '<div class="rc-banner rc-banner-' . $kind . '" role="status"><b>' . $title . '</b>';
+    if (@messages) {
+        $html .= '<ul>';
+        foreach my $message (@messages) {
+            $html .= '<li' . (restreamconf_message_failed($message) ? ' class="rc-failed"' : '') . '>' . &html_escape($message) . '</li>';
+        }
+        $html .= '</ul>';
+    }
+    return $html . '</div>';
+}
+
 sub rc_input_row_html {
     my ($row, $input) = @_;
     my $html = '<tr class="rc-input-row" data-row="' . rc_attr($row) . '">';
@@ -141,6 +159,7 @@ print '<style>' . restreamconf_read_module_file('restreamconf.css') . '</style>'
 print '<div id="rc-root" class="rc-shell" data-app="' . rc_attr(restreamconf_application()) . '">';
 print &ui_form_start('save.cgi', 'post', undef, 'id="rc-form"');
 print '<p class="rc-intro">' . $text{'index_intro'} . '</p>';
+print rc_result_banner() if ($in{'saved'});
 
 my @tabs = ([ 'incoming', '📥', $text{'tab_incoming'} ], [ 'destinations', '📡', $text{'tab_destinations'} ], [ 'monitoring', '📊', $text{'tab_monitoring'} ]);
 my $active_tab = ($in{'tab'} && grep { $_->[0] eq $in{'tab'} } @tabs) ? $in{'tab'} : 'incoming';
@@ -189,8 +208,8 @@ print '<p><a class="rc-monitor-link" href="dashboard.cgi">' . $text{'monitoring_
 print '</section>';
 
 print '<div class="rc-actions"><span class="rc-unsaved" role="status">' . $text{'unsaved_changes'} . '</span><span class="rc-form-error" role="alert"></span>' .
-      '<button type="submit" name="save" value="1" class="rc-btn">' . $text{'btn_save'} . '</button> ' .
-      '<button type="submit" name="apply" value="1" class="rc-btn">' . $text{'btn_save_apply'} . '</button></div>';
+      '<button type="submit" name="apply" value="1" class="rc-btn rc-primary" title="' . rc_attr($text{'btn_save_apply_title'}) . '">✔ ' . $text{'btn_save_apply'} . '</button> ' .
+      '<button type="submit" name="save" value="1" class="rc-btn" title="' . rc_attr($text{'btn_save_title'}) . '">' . $text{'btn_save'} . '</button></div>';
 print &ui_form_end();
 
 # Templates cloned by restreamconf.js for new rows and groups.

@@ -56,6 +56,40 @@ sub restreamconf_preset_for_url {
     return '';
 }
 
+sub restreamconf_result_path {
+    return ($module_config_directory || $config_directory || '/tmp') . '/last_result';
+}
+
+sub restreamconf_save_result {
+    # Remember what the last save/apply did, for the banner on index.cgi.
+    my ($applied, @messages) = @_;
+    my $path = restreamconf_result_path();
+    open(my $fh, '>', $path) || return;
+    print $fh "time=" . time() . "\n";
+    print $fh "applied=" . ($applied ? 1 : 0) . "\n";
+    print $fh "message=" . restreamconf_escape($_) . "\n" foreach (@messages);
+    close($fh);
+    chmod(0600, $path);
+}
+
+sub restreamconf_load_result {
+    my $path = restreamconf_result_path();
+    open(my $fh, '<', $path) || return undef;
+    my $result = { messages => [] };
+    while (my $line = <$fh>) {
+        chomp($line);
+        if ($line =~ /^(time|applied)=(\d+)$/) { $result->{$1} = $2; }
+        elsif ($line =~ /^message=(.*)$/) { push(@{$result->{'messages'}}, restreamconf_unescape($1)); }
+    }
+    close($fh);
+    return $result;
+}
+
+sub restreamconf_message_failed {
+    my ($message) = @_;
+    return ($message =~ /\b(failed|error|cannot|unable)\b/i) ? 1 : 0;
+}
+
 sub restreamconf_config_path {
     return $config{'streams_file'} || "$module_config_directory/streams.conf";
 }
@@ -981,7 +1015,19 @@ sub restreamconf_apply_services {
     else {
         push(@messages, "$stunnel_service: skipped (no enabled RTMPS destinations)");
     }
-    return @messages;
+    # nginx error output can quote push URLs; never show the stream keys.
+    return map { restreamconf_mask_keys_in_text($data, $_) } @messages;
+}
+
+sub restreamconf_mask_keys_in_text {
+    my ($data, $value) = @_;
+    foreach my $stream (sort { length($b->{'key'} || '') <=> length($a->{'key'} || '') } @{$data->{'streams'} || []}) {
+        my $key = $stream->{'key'};
+        next if (!defined($key) || length($key) < 3);
+        my $masked = restreamconf_mask_key($key);
+        $value =~ s/\Q$key\E/$masked/g;
+    }
+    return $value;
 }
 
 
