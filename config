@@ -14,3 +14,4 @@ nginx_service=nginx
 local_rtmp_host=127.0.0.1
 local_rtmps_base_port=19350
 application=live
+nginx_unit=restreamconf-nginx

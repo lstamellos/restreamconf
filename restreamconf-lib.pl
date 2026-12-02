@@ -385,10 +385,19 @@ sub restreamconf_remove_generated_file {
     return 1;
 }
 
+sub restreamconf_ipv6_available {
+    open(my $fh, '<', '/proc/net/if_inet6') || return 0;
+    my $line = <$fh>;
+    close($fh);
+    return defined($line) ? 1 : 0;
+}
+
 sub restreamconf_nginx_listen_directives {
     my ($port) = @_;
     my @directives = ("        listen 0.0.0.0:$port;\n");
-    if (!defined($config{'listen_ipv6'}) || $config{'listen_ipv6'} !~ /^(0|no|false)$/i) {
+    # Skip the IPv6 listener when the kernel has IPv6 disabled, otherwise nginx
+    # fails to start with "Address family not supported by protocol".
+    if ((!defined($config{'listen_ipv6'}) || $config{'listen_ipv6'} !~ /^(0|no|false)$/i) && restreamconf_ipv6_available()) {
         push(@directives, "        listen [::]:$port ipv6only=on;\n");
     }
     return join('', @directives);
@@ -555,6 +564,37 @@ sub restreamconf_ensure_nginx_include {
     return 0;
 }
 
+sub restreamconf_nginx_modules_dir {
+    my ($code, $out) = restreamconf_command_output('nginx', '-V');
+    if (!$code || $out) {
+        return $1 if ($out =~ /--modules-path=(\S+)/ && -d $1);
+        if ($out =~ /--prefix=(\S+)/) {
+            my $dir = "$1/modules";
+            return $dir if (-d $dir);
+        }
+    }
+    foreach my $dir ('/usr/lib/nginx/modules', '/usr/share/nginx/modules', '/usr/lib64/nginx/modules') {
+        return $dir if (-d $dir);
+    }
+    return undef;
+}
+
+sub restreamconf_link_nginx_modules {
+    # Debian/Ubuntu modules-enabled snippets use relative paths such as
+    # "load_module modules/ngx_rtmp_module.so;", which nginx resolves against
+    # the -p prefix. Point <prefix>/modules at the real modules directory so
+    # the isolated master can load libnginx-mod-rtmp.
+    my ($prefix) = @_;
+    return if (!$prefix || !-d $prefix);
+    my $link = "$prefix/modules";
+    return if (-e $link && !-l $link);
+    my $target = restreamconf_nginx_modules_dir();
+    return if (!$target);
+    return if (-l $link && readlink($link) eq $target);
+    unlink($link) if (-l $link);
+    symlink($target, $link);
+}
+
 sub restreamconf_write_service_files {
     my ($data) = @_;
     my $nginx_path = $config{'nginx_conf'} || '/etc/nginx/restreamconf/nginx.conf';
@@ -566,6 +606,7 @@ sub restreamconf_write_service_files {
     my $nginx_prefix = restreamconf_nginx_prefix();
     my ($error_log_dir) = restreamconf_nginx_error_log() =~ /^(.*)\/[^\/]+$/;
     make_dir($nginx_prefix, 0755, 1) if ($nginx_prefix && !-d $nginx_prefix);
+    restreamconf_link_nginx_modules($nginx_prefix);
     make_dir($error_log_dir, 0755, 1) if ($error_log_dir && !-d $error_log_dir);
 
     open(my $nginx, '>', $nginx_path) || &error("Failed to write $nginx_path: $!");
@@ -691,16 +732,21 @@ sub restreamconf_listening_pids_for_port {
     return keys(%pids);
 }
 
-sub restreamconf_pid_is_stunnel {
+sub restreamconf_pid_command {
     my ($pid) = @_;
-    return 0 if (!defined($pid) || $pid !~ /^\d+$/);
+    return '' if (!defined($pid) || $pid !~ /^\d+$/);
     my $comm = '';
     if (open(my $fh, '<', "/proc/$pid/comm")) {
         $comm = <$fh> || '';
         close($fh);
     }
     chomp($comm);
-    return ($comm =~ /^stunnel/) ? 1 : 0;
+    return $comm;
+}
+
+sub restreamconf_pid_is_stunnel {
+    my ($pid) = @_;
+    return (restreamconf_pid_command($pid) =~ /^stunnel/) ? 1 : 0;
 }
 
 sub restreamconf_stunnel_pids_for_port {
@@ -735,6 +781,109 @@ sub restreamconf_release_stunnel_ports {
     return sort { $a <=> $b } keys(%released);
 }
 
+sub restreamconf_has_systemd {
+    return (-d '/run/systemd/system' && restreamconf_find_command('systemctl')) ? 1 : 0;
+}
+
+sub restreamconf_find_command {
+    my ($name) = @_;
+    foreach my $dir (split(/:/, $ENV{'PATH'} || ''), '/usr/sbin', '/usr/bin', '/sbin', '/bin', '/usr/local/sbin', '/usr/local/bin') {
+        return "$dir/$name" if ($dir ne '' && -x "$dir/$name" && !-d "$dir/$name");
+    }
+    return undef;
+}
+
+sub restreamconf_nginx_unit_name {
+    my $unit = restreamconf_safe_service_name($config{'nginx_unit'} || 'restreamconf-nginx', 'restreamconf-nginx');
+    $unit =~ s/\.service$//;
+    return $unit;
+}
+
+sub restreamconf_nginx_unit_path {
+    return '/etc/systemd/system/' . restreamconf_nginx_unit_name() . '.service';
+}
+
+sub restreamconf_nginx_unit_content {
+    my ($nginx_path) = @_;
+    my $nginx_bin = restreamconf_find_command('nginx') || '/usr/sbin/nginx';
+    my $args = join(' ', restreamconf_nginx_command_args($nginx_path));
+    my $pid_path = restreamconf_nginx_pid_path();
+    return "# Managed by Webmin/Virtualmin Restream Configuration.\n" .
+           "# Runs the isolated RTMP-only nginx master; it never touches the host nginx.service.\n" .
+           "[Unit]\n" .
+           "Description=Isolated nginx RTMP restreamer (Webmin restreamconf)\n" .
+           "After=network-online.target\n" .
+           "Wants=network-online.target\n\n" .
+           "[Service]\n" .
+           "Type=forking\n" .
+           "PIDFile=$pid_path\n" .
+           "ExecStartPre=$nginx_bin -t -q $args\n" .
+           "ExecStart=$nginx_bin $args\n" .
+           "ExecReload=$nginx_bin -s reload $args\n" .
+           "ExecStop=$nginx_bin -s quit $args\n" .
+           "TimeoutStopSec=10\n" .
+           "Restart=on-failure\n" .
+           "RestartSec=5\n\n" .
+           "[Install]\n" .
+           "WantedBy=multi-user.target\n";
+}
+
+sub restreamconf_read_pid {
+    my ($pid_path) = @_;
+    open(my $fh, '<', $pid_path) || return undef;
+    my $pid = <$fh> || '';
+    close($fh);
+    $pid =~ s/\s+//g;
+    return ($pid =~ /^\d+$/) ? $pid : undef;
+}
+
+sub restreamconf_apply_nginx_unit {
+    my ($nginx_path) = @_;
+    my @messages;
+    my $unit = restreamconf_nginx_unit_name();
+    my $unit_path = restreamconf_nginx_unit_path();
+    my $content = restreamconf_nginx_unit_content($nginx_path);
+
+    my $current = '';
+    if (open(my $fh, '<', $unit_path)) {
+        $current = do { local $/; <$fh> };
+        close($fh);
+    }
+    if ($current ne $content) {
+        open(my $fh, '>', $unit_path) || return ("isolated nginx: failed to write $unit_path: $!");
+        print $fh $content;
+        close($fh);
+        restreamconf_command_output('systemctl', 'daemon-reload');
+        push(@messages, "isolated nginx: wrote $unit_path");
+    }
+
+    my ($code, $out) = restreamconf_command_output('systemctl', 'enable', "$unit.service");
+    push(@messages, "isolated nginx: " . ($code ? "enabling at boot failed - $out" : 'enabled at boot'));
+
+    my (undef, $state) = restreamconf_command_output('systemctl', 'is-active', "$unit.service");
+    if ($state eq 'active') {
+        ($code, $out) = restreamconf_command_output('systemctl', 'reload', "$unit.service");
+        push(@messages, "isolated nginx: " . ($code ? "reload failed - $out" : 'reloaded'));
+        return @messages;
+    }
+
+    # A master started by an older module version runs outside systemd; stop it
+    # so the service can take over the same ports and PID file.
+    my $pid_path = restreamconf_nginx_pid_path();
+    my $old_pid = restreamconf_read_pid($pid_path);
+    if ($old_pid && kill(0, $old_pid) && restreamconf_pid_command($old_pid) =~ /^nginx/) {
+        restreamconf_command_output('nginx', '-s', 'quit', restreamconf_nginx_command_args($nginx_path));
+        for (my $i = 0; $i < 25 && kill(0, $old_pid); $i++) {
+            select(undef, undef, undef, 0.2);
+        }
+        push(@messages, "isolated nginx: stopped master started outside systemd (PID $old_pid)");
+    }
+
+    ($code, $out) = restreamconf_command_output('systemctl', 'start', "$unit.service");
+    push(@messages, "isolated nginx: " . ($code ? "start failed - $out" : 'started'));
+    return @messages;
+}
+
 sub restreamconf_apply_services {
     my ($data) = @_;
     restreamconf_write_service_files($data);
@@ -748,6 +897,9 @@ sub restreamconf_apply_services {
     ($code, $out) = restreamconf_command_output('nginx', '-t', @nginx_args);
     if ($code) {
         push(@messages, "isolated nginx: config test failed - $out");
+    }
+    elsif (restreamconf_has_systemd()) {
+        push(@messages, restreamconf_apply_nginx_unit($nginx_path));
     }
     elsif (-s $pid_path) {
         ($code, $out) = restreamconf_command_output('nginx', '-s', 'reload', @nginx_args);
@@ -763,6 +915,7 @@ sub restreamconf_apply_services {
         ($code, $out) = restreamconf_command_output('nginx', @nginx_args);
         push(@messages, "isolated nginx: " . ($code ? "start failed - $out" : "started"));
     }
+    push(@messages, 'isolated nginx: no systemd found, so it will not start automatically after a reboot') if (!restreamconf_has_systemd());
 
     if (restreamconf_enabled_rtmps_streams($data)) {
         restreamconf_command_output('systemctl', 'stop', $stunnel_service);
@@ -770,6 +923,11 @@ sub restreamconf_apply_services {
         my @released_ports = restreamconf_release_stunnel_ports($data);
         ($code, $out) = restreamconf_command_output('systemctl', 'start', $stunnel_service);
         my $result = $code ? "start failed - $out" : "started";
+        # RTMPS destinations need the tunnels after a reboot as well.
+        if (!$code && restreamconf_has_systemd()) {
+            my ($enable_code, $enable_out) = restreamconf_command_output('systemctl', 'enable', $stunnel_service);
+            $result .= $enable_code ? "; enabling at boot failed - $enable_out" : '; enabled at boot';
+        }
         $result .= "; released stale listeners on ports " . join(', ', @released_ports) if (@released_ports);
         push(@messages, "$stunnel_service: $result");
     }
@@ -866,13 +1024,20 @@ sub restreamconf_render_diagnostics {
 
 sub restreamconf_isolated_nginx_status {
     my $pid_path = restreamconf_nginx_pid_path();
-    return 'inactive (not started)' if (!-s $pid_path);
+    return 'inactive (not started)' . restreamconf_nginx_boot_state() if (!-s $pid_path);
     open(my $fh, '<', $pid_path) || return 'unknown (PID file unreadable)';
     my $pid = <$fh> || '';
     close($fh);
     $pid =~ s/\s+//g;
     return 'unknown (invalid PID file)' if ($pid !~ /^\d+$/);
-    return (kill(0, $pid) || -d "/proc/$pid") ? "active (PID $pid)" : 'inactive (stale PID file)';
+    my $state = (kill(0, $pid) || -d "/proc/$pid") ? "active (PID $pid)" : 'inactive (stale PID file)';
+    return $state . restreamconf_nginx_boot_state();
+}
+
+sub restreamconf_nginx_boot_state {
+    return '' if (!restreamconf_has_systemd());
+    my (undef, $enabled) = restreamconf_command_output('systemctl', 'is-enabled', restreamconf_nginx_unit_name() . '.service');
+    return ($enabled eq 'enabled') ? ', starts at boot' : ', does not start at boot (use Save and apply)';
 }
 
 sub restreamconf_mask_key {

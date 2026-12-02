@@ -36,6 +36,7 @@ Defaults are stored in `config` and can be changed from Webmin module configurat
 | `stunnel_conf` | `/etc/stunnel/conf.d/restreamconf.conf` | Generated stunnel4 client config for RTMPS upstreams |
 | `local_rtmps_base_port` | `19350` | First localhost port used for RTMPS tunnel targets; legacy saved value `31935` is treated as `19350` |
 | `application` | `live` | nginx RTMP application name |
+| `nginx_unit` | `restreamconf-nginx` | systemd service that runs the isolated RTMP nginx master |
 
 ## nginx isolation model
 
@@ -52,6 +53,12 @@ The generated RTMP configuration creates one RTMP server listener for each confi
 The Incoming tab can define multiple RTMP ingest points. Each input stores a name, public hostname, and unique port. The first input is also written to the legacy `incoming_host` and `incoming_port` keys for backward compatibility, while all inputs are stored as `input=` records in the module stream database.
 
 Each outgoing stream row has an **Input** selector. When service files are generated, nginx creates one RTMP `server` block per input port and only emits `push` directives for destinations assigned to that input. This lets one module instance accept multiple independent OBS ingest URLs and restream each one to a different set of destinations.
+
+## Start at boot (systemd)
+
+On systemd hosts, **Save and apply** writes `/etc/systemd/system/restreamconf-nginx.service` (name configurable with `nginx_unit`), enables it and starts or reloads the isolated RTMP nginx master through it, so restreaming comes back after a reboot. The unit uses the same `-p`/`-c` arguments and PID file as before, restarts on failure (for example when DNS for a push destination is not ready yet at boot) and never touches the host `nginx.service`. A master that an older module version started outside systemd is stopped once and taken over by the unit. When RTMPS destinations are enabled, `stunnel4` is also enabled at boot. Removing the module disables and deletes the unit.
+
+Debian/Ubuntu `modules-enabled` snippets load modules with relative paths (`load_module modules/ngx_rtmp_module.so;`), which nginx resolves against the `-p` prefix. The module therefore links `<nginx_prefix>/modules` to the system nginx modules directory. The IPv6 listener is skipped automatically when the kernel has IPv6 disabled.
 
 ## RTMPS handling
 
