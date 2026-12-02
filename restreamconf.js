@@ -39,6 +39,7 @@
   function currentInputOptions() {
     var options = [];
     inputRows().forEach(function(row) {
+      if (row.classList.contains('rc-deleted')) return;
       var name = val(row, 'input_name_'), host = val(row, 'input_host_'), port = val(row, 'input_port_');
       if (!name && !host && !port) return;
       options.push({ value: field(row, 'input_id_').value, label: (name || t('input_default_name')) + ' (' + (port || '-') + ')' });
@@ -64,6 +65,7 @@
     if (code) code.textContent = 'rtmp://' + (val(row, 'input_host_') || t('placeholder_host')) + ':' + (val(row, 'input_port_') || '1935') + '/' + (root.getAttribute('data-app') || 'live');
   }
   function addInput() {
+    markDirty();
     var index = nextIndex('input_rows');
     var row = fromTemplate('rc-tpl-input', { '__ROW__': index, '__ID__': uniqueId('input') });
     qs('#rc-inputs').appendChild(row);
@@ -73,7 +75,7 @@
   }
 
   // Streams and groups
-  function rowHasContent(row) { return !!(val(row, 'name_') || val(row, 'url_') || val(row, 'key_')); }
+  function rowHasContent(row) { return !row.classList.contains('rc-deleted') && !!(val(row, 'name_') || val(row, 'url_') || val(row, 'key_')); }
   function rowIsActive(row, groupEnabled) {
     var enabled = field(row, 'enabled_');
     return !!(groupEnabled && enabled && enabled.checked && val(row, 'url_'));
@@ -87,6 +89,7 @@
   }
   function groupEnabled(group) { var el = field(group, 'group_enabled_'); return !el || el.checked; }
   function rowStatus(row, enabled) {
+    if (row.classList.contains('rc-deleted')) return ['off', t('status_removed')];
     if (!(field(row, 'enabled_') || {}).checked) return ['off', t('status_disabled')];
     if (!val(row, 'url_')) return ['warn', t('status_no_url')];
     if (!enabled) return ['warn', t('status_group_off')];
@@ -115,6 +118,7 @@
     if (toggle) toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
   }
   function addStream(group) {
+    markDirty();
     var index = nextIndex('rows');
     var row = fromTemplate('rc-tpl-stream', { '__ROW__': index, '__ID__': uniqueId('stream'), '__GROUP__': group.getAttribute('data-group-id') });
     qs('tbody', group).appendChild(row);
@@ -124,18 +128,66 @@
     field(row, 'name_').focus();
   }
   function addGroup() {
+    markDirty();
     var index = nextIndex('group_rows');
     var group = fromTemplate('rc-tpl-group', { '__ROW__': index, '__GROUP__': uniqueId('group') });
     qs('#rc-groups').appendChild(group);
     addStream(group);
     field(group, 'group_name_').focus();
   }
-  function removeElement(el) {
+  // Removing only marks an item; it is dropped on save and can be undone
+  // until then. Disabled fields are not submitted, so save.cgi skips them.
+  function setRemoved(el, removed) {
+    el.classList.toggle('rc-deleted', removed);
+    qsa('input, select, textarea', el).forEach(function(control) { control.disabled = removed; });
+    qsa('button', el).forEach(function(button) {
+      if (/rc-remove-|rc-undo/.test(button.className)) return;
+      button.disabled = removed;
+    });
+    var buttons = qsa('.rc-remove-input, .rc-remove-stream, .rc-remove-group, .rc-undo', el).filter(function(button) {
+      return button.closest('.rc-input-row, .rc-stream-row, .rc-group') === el;
+    });
+    buttons.forEach(function(button) {
+      if (!button.getAttribute('data-remove-class')) button.setAttribute('data-remove-class', /rc-remove-\w+/.exec(button.className)[0]);
+      var removeClass = button.getAttribute('data-remove-class');
+      button.classList.toggle(removeClass, !removed);
+      button.classList.toggle('rc-undo', removed);
+      button.innerHTML = removed ? '<span aria-hidden="true">\u21a9\ufe0f</span> ' + t('undo') : '<span aria-hidden="true">\ud83d\uddd1\ufe0f</span> ' + t('remove');
+      button.title = removed ? t('undo_title') : button.getAttribute('aria-label');
+    });
+    if (el.classList.contains('rc-group')) {
+      qsa('.rc-stream-row', el).forEach(function(row) { row.classList.toggle('rc-deleted-parent', removed); });
+      if (removed) setGroupOpen(el, false);
+    }
     var group = el.closest('.rc-group');
-    el.parentNode.removeChild(el);
-    if (group && group !== el) updateGroup(group);
+    if (group) updateGroup(group);
     refreshInputSelects();
+    markDirty();
   }
+  function removeElement(el) { setRemoved(el, true); }
+  function undoRemove(button) {
+    var el = button.closest('.rc-input-row, .rc-stream-row, .rc-group');
+    setRemoved(el, false);
+    // Rows inside a group that was itself removed stay removed.
+    qsa('.rc-stream-row.rc-deleted', el).forEach(function(row) {
+      qsa('input, select', row).forEach(function(control) { control.disabled = true; });
+    });
+  }
+
+  // Unsaved changes indicator and leave-page warning.
+  var dirty = false;
+  function markDirty() {
+    if (dirty) return;
+    dirty = true;
+    root.classList.add('rc-dirty');
+  }
+  window.addEventListener('beforeunload', function(event) {
+    if (!dirty || !document.body.contains(root)) return;
+    event.preventDefault();
+    event.returnValue = '';
+  });
+  var form = qs('#rc-form');
+  if (form) form.addEventListener('submit', function() { dirty = false; });
 
   function toggleSecret(button) {
     var input = button.parentNode.querySelector('input');
@@ -160,6 +212,7 @@
     else if (target.classList.contains('rc-toggle')) setGroupOpen(group, !group.classList.contains('rc-open'));
     else if (target.classList.contains('rc-edit-group')) { setGroupOpen(group, true); field(group, 'group_name_').focus(); }
     else if (target.classList.contains('rc-reveal')) toggleSecret(target);
+    else if (target.classList.contains('rc-undo')) undoRemove(target);
     else if (target.classList.contains('rc-remove-stream')) removeElement(target.closest('.rc-stream-row'));
     else if (target.classList.contains('rc-remove-group')) removeElement(group);
     else if (target.classList.contains('rc-remove-input')) removeElement(target.closest('.rc-input-row'));
@@ -203,6 +256,7 @@
   });
 
   root.addEventListener('input', function(event) {
+    if (event.target.name !== 'tab') markDirty();
     if (event.target.name && event.target.name.indexOf('url_') === 0) detectPreset(event.target.closest('.rc-stream-row'));
     var inputRow = event.target.closest('.rc-input-row');
     if (inputRow) { updateEndpoint(inputRow); refreshInputSelects(); }
@@ -210,6 +264,7 @@
     if (group) updateGroup(group);
   });
   root.addEventListener('change', function(event) {
+    markDirty();
     if (event.target.classList.contains('rc-preset')) applyPreset(event.target);
     var group = event.target.closest('.rc-group');
     if (group) updateGroup(group);

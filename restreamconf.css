@@ -44,3 +44,9 @@
 .rc-switch input:checked + .rc-switch-track { background: #28a745; }
 .rc-switch input:checked + .rc-switch-track::after { left: 1.1em; }
 .rc-switch input:focus-visible + .rc-switch-track { outline: 2px solid #0d6efd; outline-offset: 2px; }
+.rc-deleted td, .rc-deleted .rc-group-summary, .rc-deleted-parent td { opacity: .5; text-decoration: line-through; }
+.rc-deleted .rc-row-tools, .rc-deleted .rc-group-tools { opacity: 1; text-decoration: none; }
+.rc-deleted .rc-group-tools button:not(.rc-undo) { display: none; }
+.rc-unsaved { display: none; font-weight: bold; color: #a15c00; align-self: center; }
+.rc-dirty .rc-unsaved { display: inline; }
+.rc-dirty .rc-actions { background: Canvas; bottom: 0; box-shadow: 0 -2px 6px rgba(0, 0, 0, .12); padding: .6em; position: sticky; z-index: 5; }
