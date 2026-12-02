@@ -61,7 +61,7 @@
     });
   }
   function updateEndpoint(row) {
-    var code = qs('.rc-endpoint code', row);
+    var code = qs('.rc-obs-server', row);
     if (code) code.textContent = 'rtmp://' + (val(row, 'input_host_') || t('placeholder_host')) + ':' + (val(row, 'input_port_') || '1935') + '/' + (root.getAttribute('data-app') || 'live');
   }
   function addInput() {
@@ -269,6 +269,33 @@
     dirty = false;
   }, true);
 
+  function copyText(button) {
+    var source = qs('.' + button.getAttribute('data-copy'), button.closest('tr'));
+    var text = source ? source.textContent : '';
+    function done(ok) {
+      var original = button.getAttribute('data-label') || button.textContent;
+      button.setAttribute('data-label', original);
+      button.textContent = ok ? '\u2714' : '\u2716';
+      button.title = ok ? t('copied') : t('copy_failed');
+      setTimeout(function() { button.textContent = original; button.title = t('copy'); }, 1500);
+    }
+    function fallback() {
+      var area = document.createElement('textarea');
+      area.value = text;
+      area.setAttribute('readonly', '');
+      area.style.position = 'fixed';
+      area.style.opacity = '0';
+      document.body.appendChild(area);
+      area.select();
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+      document.body.removeChild(area);
+      done(ok);
+    }
+    if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(function() { done(true); }, fallback);
+    else fallback();
+  }
+
   function toggleSecret(button) {
     var input = button.parentNode.querySelector('input');
     var show = input.type === 'password';
@@ -292,6 +319,7 @@
     else if (target.classList.contains('rc-toggle')) setGroupOpen(group, !group.classList.contains('rc-open'));
     else if (target.classList.contains('rc-edit-group')) { setGroupOpen(group, true); field(group, 'group_name_').focus(); }
     else if (target.classList.contains('rc-reveal')) toggleSecret(target);
+    else if (target.classList.contains('rc-copy')) copyText(target);
     else if (target.classList.contains('rc-undo')) undoRemove(target);
     else if (target.classList.contains('rc-remove-stream')) removeElement(target.closest('.rc-stream-row'));
     else if (target.classList.contains('rc-remove-group')) removeElement(group);

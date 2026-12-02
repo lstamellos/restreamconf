@@ -53,13 +53,21 @@ sub rc_select {
     return $html . '</select>';
 }
 
+sub rc_copy_button {
+    my ($target) = @_;
+    return '<button type="button" class="rc-btn rc-copy" data-copy="' . rc_attr($target) . '" title="' . rc_attr($text{'btn_copy'}) . '" aria-label="' . rc_attr($text{'btn_copy'}) . '">📋</button>';
+}
+
 sub rc_input_row_html {
     my ($row, $input) = @_;
     my $html = '<tr class="rc-input-row" data-row="' . rc_attr($row) . '">';
     $html .= '<td>' . &ui_hidden("input_id_$row", $input->{'id'}) . rc_text_input("input_name_$row", $input->{'name'}, 20) . '</td>';
     $html .= '<td>' . rc_text_input("input_host_$row", $input->{'incoming_host'}, 26) . '</td>';
     $html .= '<td>' . rc_text_input("input_port_$row", $input->{'incoming_port'}, 7) . '</td>';
-    $html .= '<td class="rc-endpoint"><code>' . &html_escape(restreamconf_incoming_endpoint($data, $input)) . '</code></td>';
+    $html .= '<td class="rc-endpoint"><div class="rc-obs-line"><span class="rc-obs-label">' . $text{'obs_server'} . '</span> <code class="rc-obs-server">' .
+             &html_escape(restreamconf_incoming_endpoint($data, $input)) . '</code> ' . rc_copy_button('rc-obs-server') . '</div>' .
+             '<div class="rc-obs-line"><span class="rc-obs-label">' . $text{'obs_key'} . '</span> <code class="rc-obs-key">stream</code> ' . rc_copy_button('rc-obs-key') .
+             ' <span class="rc-hint">' . $text{'obs_key_hint'} . '</span></div></td>';
     $html .= '<td class="rc-row-tools">' . rc_button('rc-remove-input', $text{'btn_remove'}, '🗑️', $text{'btn_remove_input'}) . '</td>';
     return $html . '</tr>';
 }
@@ -150,7 +158,7 @@ print '<section class="rc-tab-panel' . ($active_tab eq 'incoming' ? ' rc-active'
 print '<div class="rc-section-title"><h3>' . $text{'incoming_title'} . '</h3><div class="rc-toolbar">' . rc_button('rc-add-input', $text{'btn_add_input'}, '➕', $text{'btn_add_input_title'}) . '</div></div>';
 print '<p class="rc-intro">' . $text{'incoming_intro'} . '</p>';
 print '<table class="ui_table rc-table rc-input-table"><thead><tr><th>' . $text{'col_name'} . '</th><th>' . $text{'col_host'} . '</th><th>' . $text{'col_port'} .
-      '</th><th>' . $text{'col_endpoint'} . '</th><th>' . $text{'col_actions'} . '</th></tr></thead><tbody id="rc-inputs">';
+      '</th><th>' . $text{'col_obs'} . '</th><th>' . $text{'col_actions'} . '</th></tr></thead><tbody id="rc-inputs">';
 for (my $i = 0; $i < @inputs; $i++) {
     print rc_input_row_html($i, $inputs[$i]);
 }

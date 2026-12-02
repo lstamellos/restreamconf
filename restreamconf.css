@@ -56,3 +56,7 @@
 .rc-secret { flex-wrap: wrap; }
 .rc-form-error { align-self: center; color: #dc3545; font-weight: bold; }
 .rc-form-error:empty { display: none; }
+.rc-obs-line { align-items: center; display: flex; flex-wrap: wrap; gap: .3em; margin: .1em 0; }
+.rc-obs-label { font-size: .85em; min-width: 5.5em; opacity: .75; }
+.rc-copy { padding: 0 .35em; }
+.rc-hint { font-size: .8em; opacity: .7; }
