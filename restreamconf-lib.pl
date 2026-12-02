@@ -580,7 +580,106 @@ sub restreamconf_nginx_conf {
     }
 
     $conf .= "}\n";
+
+    # Local-only HTTP listener for live statistics (Monitoring tab).
+    my $stat_port = restreamconf_stat_port();
+    if ($stat_port) {
+        $conf .= "\n# Live statistics for the Webmin module; listens on localhost only.\n" .
+                 "http {\n" .
+                 "    access_log off;\n" .
+                 "    server {\n" .
+                 "        listen 127.0.0.1:$stat_port;\n" .
+                 "        location /stat {\n" .
+                 "            rtmp_stat all;\n" .
+                 "            allow 127.0.0.1;\n" .
+                 "            deny all;\n" .
+                 "        }\n" .
+                 "    }\n" .
+                 "}\n";
+    }
     return $conf;
+}
+
+sub restreamconf_stat_port {
+    # 0 disables live statistics.
+    my $port = defined($config{'stat_port'}) && $config{'stat_port'} ne '' ? $config{'stat_port'} : 18080;
+    return restreamconf_valid_port($port) ? int($port) : 0;
+}
+
+sub restreamconf_fetch_stat_xml {
+    my $port = restreamconf_stat_port();
+    return (undef, 'disabled') if (!$port);
+    require IO::Socket::INET;
+    my $sock = IO::Socket::INET->new(PeerAddr => '127.0.0.1', PeerPort => $port, Proto => 'tcp', Timeout => 3)
+        || return (undef, 'not reachable');
+    $sock->timeout(3) if ($sock->can('timeout'));
+    print $sock "GET /stat HTTP/1.0\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
+    my $response = '';
+    local $SIG{'ALRM'} = sub { die "timeout\n" };
+    eval {
+        alarm(5);
+        while (my $line = <$sock>) { $response .= $line; last if (length($response) > 4_000_000); }
+        alarm(0);
+    };
+    alarm(0);
+    close($sock);
+    return (undef, 'timeout') if ($@);
+    my ($head, $body) = split(/\r?\n\r?\n/, $response, 2);
+    return (undef, 'bad response') if (!defined($head) || $head !~ /^HTTP\/\S+\s+200/);
+    return ($body, undef);
+}
+
+sub restreamconf_xml_value {
+    my ($xml, $tag) = @_;
+    return ($xml =~ /<\Q$tag\E>([^<]*)<\/\Q$tag\E>/) ? $1 : undef;
+}
+
+sub restreamconf_live_status {
+    # Parse nginx-rtmp's /stat XML into one entry per configured input
+    # (server blocks are generated in input order).
+    my ($data) = @_;
+    $data = restreamconf_normalize_groups(restreamconf_normalize_inputs($data));
+    my $app = restreamconf_application();
+    my ($xml, $error) = restreamconf_fetch_stat_xml();
+    my $result = { available => $xml ? 1 : 0, error => $error, inputs => [] };
+    my @servers = $xml ? ($xml =~ /<server>(.*?)<\/server>/gs) : ();
+    my @inputs = @{$data->{'inputs'} || []};
+    for (my $i = 0; $i < @inputs; $i++) {
+        my $input = $inputs[$i];
+        my $entry = { id => $input->{'id'}, name => $input->{'name'}, port => $input->{'incoming_port'}, streams => [] };
+        my $server = $servers[$i] || '';
+        foreach my $application ($server =~ /<application>(.*?)<\/application>/gs) {
+            next if ((restreamconf_xml_value($application, 'name') || '') ne $app);
+            foreach my $stream ($application =~ /<stream>(.*?)<\/stream>/gs) {
+                my @clients = ($stream =~ /<client>(.*?)<\/client>/gs);
+                my $publishing = grep { /<publishing\/>/ } @clients;
+                my $video = ($stream =~ /<video>(.*?)<\/video>/s) ? $1 : '';
+                my $audio = ($stream =~ /<audio>(.*?)<\/audio>/s) ? $1 : '';
+                push(@{$entry->{'streams'}}, {
+                    name => restreamconf_xml_value($stream, 'name'),
+                    time_ms => int(restreamconf_xml_value($stream, 'time') || 0),
+                    bw_in => int(restreamconf_xml_value($stream, 'bw_in') || 0),
+                    bw_out => int(restreamconf_xml_value($stream, 'bw_out') || 0),
+                    bytes_in => int(restreamconf_xml_value($stream, 'bytes_in') || 0),
+                    publishing => ($publishing || $stream =~ /<publishing\/>/) ? 1 : 0,
+                    clients => int(restreamconf_xml_value($stream, 'nclients') || scalar(@clients)),
+                    width => int(restreamconf_xml_value($video, 'width') || 0),
+                    height => int(restreamconf_xml_value($video, 'height') || 0),
+                    fps => restreamconf_xml_value($video, 'frame_rate') || '',
+                    video_codec => restreamconf_xml_value($video, 'codec') || '',
+                    audio_codec => restreamconf_xml_value($audio, 'codec') || '',
+                });
+            }
+        }
+        my $pushes = 0;
+        foreach my $stream (@{$data->{'streams'} || []}) {
+            $pushes++ if (restreamconf_stream_active($data, $stream) && ($stream->{'input_id'} || '') eq $input->{'id'});
+        }
+        $entry->{'pushes'} = $pushes;
+        push(@{$result->{'inputs'}}, $entry);
+    }
+    $result->{'running'} = restreamconf_nginx_running_pid() ? 1 : 0;
+    return $result;
 }
 
 sub restreamconf_stunnel_conf {

@@ -398,6 +398,59 @@
     if (group) updateGroup(group);
   });
 
+  // Live statistics (Monitoring tab), refreshed every 5 seconds while visible.
+  var live = qs('#rc-live');
+  function el(tag, cls, text) { var node = document.createElement(tag); if (cls) node.className = cls; if (text !== undefined) node.textContent = text; return node; }
+  function pill(kind, text) { return el('span', 'rc-status rc-st-' + kind, text); }
+  function formatBitrate(bits) { return bits >= 1e6 ? (bits / 1e6).toFixed(1) + ' Mbps' : Math.round(bits / 1e3) + ' kbps'; }
+  function formatDuration(ms) {
+    var total = Math.floor(ms / 1000), h = Math.floor(total / 3600), m = Math.floor(total % 3600 / 60), sec = total % 60;
+    return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(sec).padStart(2, '0');
+  }
+  function renderLive(status) {
+    live.innerHTML = '';
+    if (!status.running) { live.appendChild(el('p', 'rc-hint', t('live_not_running'))); return; }
+    if (!status.available) { live.appendChild(el('p', 'rc-hint', t('live_unavailable', { error: status.error || '' }))); return; }
+    status.inputs.forEach(function(input) {
+      var card = el('div', 'rc-live-card');
+      var head = el('div', 'rc-live-head');
+      head.appendChild(el('b', '', (input.name || input.id) + ' (' + input.port + ')'));
+      var publishing = input.streams.filter(function(stream) { return stream.publishing; });
+      head.appendChild(publishing.length ? pill('live', t('live_receiving')) : pill('off', t('live_no_signal')));
+      head.appendChild(el('span', 'rc-hint', t('live_pushes', { n: input.pushes })));
+      card.appendChild(head);
+      publishing.forEach(function(stream) {
+        var facts = [t('live_stream_name', { name: stream.name }), formatBitrate(stream.bw_in), t('live_uptime', { time: formatDuration(stream.time_ms) })];
+        if (stream.width) facts.push(stream.width + '×' + stream.height + (stream.fps ? ' @ ' + stream.fps + ' fps' : ''));
+        if (stream.video_codec || stream.audio_codec) facts.push([stream.video_codec, stream.audio_codec].filter(Boolean).join(' / '));
+        card.appendChild(el('div', 'rc-live-facts', facts.join(' · ')));
+      });
+      live.appendChild(card);
+    });
+    live.appendChild(el('p', 'rc-hint', t('live_updated', { time: new Date().toLocaleTimeString() })));
+  }
+  function pollLive() {
+    if (!live || !document.body.contains(root)) return;
+    var panel = qs('#rc-panel-monitoring');
+    if (panel && panel.classList.contains('rc-active') && !document.hidden) {
+      fetch(live.getAttribute('data-url'), { credentials: 'same-origin', cache: 'no-store' })
+        .then(function(response) { if (!response.ok) throw new Error(response.status); return response.json(); })
+        .then(renderLive)
+        .catch(function() { live.innerHTML = ''; live.appendChild(el('p', 'rc-hint', t('live_unavailable', { error: '' }))); });
+    }
+    setTimeout(pollLive, 5000);
+  }
+  if (live) {
+    pollLive();
+    qsa('.rc-tab').forEach(function(tab) {
+      tab.addEventListener('click', function() { if (tab.getAttribute('data-tab') === 'monitoring') setTimeout(function() { if (live) fetchOnce(); }, 0); });
+    });
+  }
+  function fetchOnce() {
+    fetch(live.getAttribute('data-url'), { credentials: 'same-origin', cache: 'no-store' })
+      .then(function(response) { return response.json(); }).then(renderLive).catch(function() {});
+  }
+
   qsa('.rc-group').forEach(function(group) { updateGroup(group); });
   if (qsa('.rc-group').length === 1) setGroupOpen(qs('.rc-group'), true);
 })();

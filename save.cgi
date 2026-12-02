@@ -27,6 +27,7 @@ for (my $i = 0; $i < $input_rows; $i++) {
     &error('Public incoming stream hostname contains unsupported characters for input ' . ($i + 1)) if (!restreamconf_valid_host($incoming_host));
     &error('Incoming stream port must be between 1 and 65535 for input ' . ($i + 1)) if (!restreamconf_valid_port($incoming_port));
     &error('Incoming stream port ' . int($incoming_port) . ' is used by more than one input') if ($input_ports{int($incoming_port)});
+    &error('Incoming stream port ' . int($incoming_port) . ' is reserved for live statistics') if (int($incoming_port) == restreamconf_stat_port());
 
     my $id = $in{"input_id_$i"} || restreamconf_new_id('input', $i);
     $id =~ s/[^A-Za-z0-9_.-]/_/g;

@@ -224,6 +224,10 @@ print '</section>';
 print '<section class="rc-tab-panel' . ($active_tab eq 'monitoring' ? ' rc-active' : '') . '" role="tabpanel" id="rc-panel-monitoring" aria-labelledby="rc-tab-monitoring">';
 print '<div class="rc-section-title"><h3>' . $text{'monitoring_title'} . '</h3></div>';
 print rc_service_controls();
+print '<h4>' . $text{'live_title'} . '</h4>';
+print '<div id="rc-live" class="rc-live" data-url="' . rc_attr(($gconfig{'webprefix'} || '') . '/' . ($module_name || 'restreamconf') . '/status.cgi') . '" aria-live="polite">' .
+      '<p class="rc-hint">' . $text{'live_loading'} . '</p></div>';
+print '<h4>' . $text{'config_overview_title'} . '</h4>';
 print restreamconf_render_status_table($data);
 print '<p><a class="rc-monitor-link" href="dashboard.cgi">' . $text{'monitoring_open_dashboard'} . '</a></p>';
 print '</section>';
