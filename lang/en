@@ -57,3 +57,4 @@ js_show_key=Show the stream key
 js_hide_key=Hide the stream key
 preset_label=Platform
 preset_custom=Custom URL
+protocol_auto=Detected automatically from the stream URL

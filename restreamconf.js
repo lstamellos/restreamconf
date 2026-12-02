@@ -159,12 +159,19 @@
     var url = option.getAttribute('data-url');
     if (!url) return;
     field(row, 'url_').value = url;
+    updateProtocol(row);
     var name = field(row, 'name_');
     if (!name.value.trim()) name.value = option.textContent;
     var key = field(row, 'key_');
     if (key && !key.value) key.focus();
   }
+  function updateProtocol(row) {
+    var label = qs('.rc-protocol', row);
+    var match = /^(rtmps?):\/\//i.exec(val(row, 'url_'));
+    if (label) label.textContent = match ? match[1].toUpperCase() : '\u2014';
+  }
   function detectPreset(row) {
+    updateProtocol(row);
     var select = qs('.rc-preset', row);
     if (!select) return;
     var url = normalizeUrl(val(row, 'url_'));

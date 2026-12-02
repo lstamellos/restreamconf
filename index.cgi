@@ -76,6 +76,11 @@ sub rc_preset_select {
     return $html . '</select>';
 }
 
+sub rc_protocol_label {
+    my ($url) = @_;
+    return ($url || '') =~ /^(rtmps?):\/\//i ? uc($1) : '—';
+}
+
 sub rc_stream_row_html {
     my ($row, $group_id, $stream) = @_;
     my $enabled = defined($stream->{'enabled'}) ? $stream->{'enabled'} : 1;
@@ -85,7 +90,7 @@ sub rc_stream_row_html {
     $html .= '<td><span class="rc-name-with-badges">' . rc_text_input("name_$row", $stream->{'name'}, 16) .
              ' <span class="rc-badge rc-enabled-badge"></span> <span class="rc-badge rc-active-badge"></span></span></td>';
     $html .= '<td>' . rc_select("input_$row", $stream->{'input_id'}, rc_input_options()) . '</td>';
-    $html .= '<td>' . rc_select("protocol_$row", $stream->{'protocol'} || 'rtmp', [ 'rtmp', 'RTMP' ], [ 'rtmps', 'RTMPS' ]) . '</td>';
+    $html .= '<td><span class="rc-protocol" title="' . rc_attr($text{'protocol_auto'}) . '">' . &html_escape(rc_protocol_label($stream->{'url'})) . '</span></td>';
     $html .= '<td><span class="rc-url-cell">' . rc_preset_select($row, $stream->{'url'}) . rc_text_input("url_$row", $stream->{'url'}, 38, 'placeholder="rtmp://server/app"') . '</span></td>';
     $html .= '<td><span class="rc-secret"><input type="password" name="key_' . rc_attr($row) . '" value="' . rc_attr($stream->{'key'}) .
              '" size="22" autocomplete="new-password" spellcheck="false">' .

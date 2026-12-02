@@ -86,11 +86,11 @@ for (my $i = 0; $i < $rows; $i++) {
     $key =~ s/^\s+|\s+$//g;
     next if ($name eq '' && $url eq '' && $key eq '');
 
-    my $protocol = lc($in{"protocol_$i"} || 'rtmp');
-    &error("Invalid protocol for row " . ($i + 1)) if ($protocol ne 'rtmp' && $protocol ne 'rtmps');
     my $full_url = restreamconf_normalize_stream_url($url, '');
     &error("Stream URL is required for row " . ($i + 1)) if ($full_url eq '');
-    &error("Stream URL for row " . ($i + 1) . " must start with $protocol://") if ($full_url !~ /^\Q$protocol\E:\/\//i);
+    # The protocol always follows the URL scheme.
+    &error("Stream URL for row " . ($i + 1) . " must start with rtmp:// or rtmps://") if ($full_url !~ /^(rtmps?):\/\//i);
+    my $protocol = lc($1);
     &error("Stream URL for row " . ($i + 1) . " contains characters that are unsafe for nginx configuration") if ($full_url =~ /[\s;{}]/);
     &error("Stream key for row " . ($i + 1) . " contains characters that are unsafe for nginx configuration") if ($key =~ /[\s;{}]/);
     my $parsed = restreamconf_parse_rtmp_url(restreamconf_normalize_stream_url($url, $key));
