@@ -75,7 +75,9 @@ sub rc_stream_row_html {
     $html .= '<td>' . rc_select("input_$row", $stream->{'input_id'}, rc_input_options()) . '</td>';
     $html .= '<td>' . rc_select("protocol_$row", $stream->{'protocol'} || 'rtmp', [ 'rtmp', 'RTMP' ], [ 'rtmps', 'RTMPS' ]) . '</td>';
     $html .= '<td>' . rc_text_input("url_$row", $stream->{'url'}, 42) . '</td>';
-    $html .= '<td>' . rc_text_input("key_$row", $stream->{'key'}, 22) . '</td>';
+    $html .= '<td><span class="rc-secret"><input type="password" name="key_' . rc_attr($row) . '" value="' . rc_attr($stream->{'key'}) .
+             '" size="22" autocomplete="new-password" spellcheck="false">' .
+             '<button type="button" class="rc-btn rc-reveal" aria-pressed="false" title="' . rc_attr($text{'btn_show_key'}) . '" aria-label="' . rc_attr($text{'btn_show_key'}) . '">👁</button></span></td>';
     $html .= '<td class="rc-row-tools">' . rc_button('rc-remove-stream', $text{'btn_remove'}, '🗑️', $text{'btn_remove_stream'}) . '</td>';
     return $html . '</tr>';
 }

@@ -27,3 +27,5 @@
 .rc-monitor-link { font-weight: bold; }
 .rc-actions { display: flex; flex-wrap: wrap; gap: .5em; margin: 1.25em 0; }
 @media (max-width: 760px) { .rc-table { display: block; overflow-x: auto; } }
+.rc-secret { align-items: center; display: inline-flex; gap: .2em; }
+.rc-reveal[aria-pressed="true"] { opacity: .6; }

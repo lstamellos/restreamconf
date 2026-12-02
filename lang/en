@@ -52,3 +52,6 @@ js_inactive=Inactive
 js_new_group=New group {n}
 js_stream_count=({n} destinations)
 js_stream_count_one=(1 destination)
+btn_show_key=Show or hide the stream key
+js_show_key=Show the stream key
+js_hide_key=Hide the stream key

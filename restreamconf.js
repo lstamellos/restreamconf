@@ -124,6 +124,16 @@
     refreshInputSelects();
   }
 
+  function toggleSecret(button) {
+    var input = button.parentNode.querySelector('input');
+    var show = input.type === 'password';
+    input.type = show ? 'text' : 'password';
+    button.setAttribute('aria-pressed', show ? 'true' : 'false');
+    var label = show ? t('hide_key') : t('show_key');
+    button.title = label;
+    button.setAttribute('aria-label', label);
+  }
+
   root.addEventListener('click', function(event) {
     var target = event.target.closest('button');
     if (!target || !root.contains(target)) return;
@@ -134,6 +144,7 @@
     else if (target.classList.contains('rc-add-stream')) addStream(group);
     else if (target.classList.contains('rc-toggle')) setGroupOpen(group, !group.classList.contains('rc-open'));
     else if (target.classList.contains('rc-edit-group')) { setGroupOpen(group, true); field(group, 'group_name_').focus(); }
+    else if (target.classList.contains('rc-reveal')) toggleSecret(target);
     else if (target.classList.contains('rc-remove-stream')) removeElement(target.closest('.rc-stream-row'));
     else if (target.classList.contains('rc-remove-group')) removeElement(group);
     else if (target.classList.contains('rc-remove-input')) removeElement(target.closest('.rc-input-row'));
