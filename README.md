@@ -79,4 +79,6 @@ The module includes `dashboard.cgi` for a standalone monitoring view and `virtua
 - each outgoing stream group as enabled or disabled;
 - each active outgoing stream as active;
 - each individually disabled or group-disabled outgoing stream as inactive;
-- nginx and stunnel4 service states when available through `systemctl`.
+- the isolated RTMP nginx master state (read from its PID file) and the stunnel4 service state when available through `systemctl`.
+
+Stream keys are masked in every monitoring view (module dashboard, Monitoring tab and the Virtualmin dashboard section).

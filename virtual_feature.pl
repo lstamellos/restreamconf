@@ -1,6 +1,8 @@
 # virtual_feature.pl - Virtualmin integration hooks for restreamconf.
 
-require './restreamconf-lib.pl';
+# Virtualmin loads plugins from its own directory, so the library must be
+# found through @INC (which includes this module's directory), not './'.
+require 'restreamconf-lib.pl';
 
 sub feature_name
 {
@@ -22,6 +24,38 @@ sub feature_check
     return undef;
 }
 
+# Restreaming is configured server-wide, so the per-domain feature hooks are
+# no-ops. They must exist so that enabling the feature on a domain does not fail.
+sub feature_setup
+{
+    return 1;
+}
+
+sub feature_modify
+{
+    return 1;
+}
+
+sub feature_delete
+{
+    return 1;
+}
+
+sub feature_validate
+{
+    return undef;
+}
+
+sub feature_clash
+{
+    return undef;
+}
+
+sub feature_depends
+{
+    return undef;
+}
+
 sub settings_links
 {
     return ( { 'link' => '/restreamconf/index.cgi',
@@ -33,10 +67,11 @@ sub settings_links
 sub theme_sections
 {
     my $data = restreamconf_read_config();
-    my $nginx = restreamconf_service_active($config{'nginx_service'} || 'nginx');
-    my $stunnel = restreamconf_service_active($config{'stunnel_service'} || 'stunnel4');
-    my $html = '<div><b>nginx:</b> ' . &html_escape($nginx) .
-               ' &nbsp; <b>stunnel4:</b> ' . &html_escape($stunnel) . '</div>';
+    my $nginx = restreamconf_isolated_nginx_status();
+    my $stunnel_service = restreamconf_safe_service_name($config{'stunnel_service'} || 'stunnel4', 'stunnel4');
+    my $stunnel = restreamconf_service_active($stunnel_service);
+    my $html = '<div><b>RTMP nginx:</b> ' . &html_escape($nginx) .
+               ' &nbsp; <b>' . &html_escape($stunnel_service) . ':</b> ' . &html_escape($stunnel) . '</div>';
     $html .= restreamconf_render_status_table($data);
     $html .= '<p><a href="/restreamconf/dashboard.cgi">View restream monitor</a></p>';
     return ( { 'title' => 'RTMP/RTMPS Restream Status',

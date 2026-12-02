@@ -239,11 +239,14 @@ sub restreamconf_write_config {
     my ($data) = @_;
     my $path = restreamconf_config_path();
     my ($dir) = $path =~ /^(.*)\/[^\/]+$/;
-    make_dir($dir, 0700) if ($dir && !-d $dir);
+    make_dir($dir, 0700, 1) if ($dir && !-d $dir);
 
     $data = restreamconf_normalize_groups(restreamconf_normalize_inputs($data));
 
-    open(my $fh, '>', $path) || &error("Failed to write $path: $!");
+    my $old_umask = umask(077);
+    open(my $fh, '>', $path) || do { umask($old_umask); &error("Failed to write $path: $!"); };
+    umask($old_umask);
+    chmod(0600, $path);
     print $fh "# Managed by Webmin/Virtualmin Restream Configuration.\n";
     print $fh "incoming_host=" . restreamconf_escape($data->{'incoming_host'} || $config{'incoming_host'} || $DEFAULT_INCOMING_HOST) . "\n";
     print $fh "incoming_port=" . int($data->{'incoming_port'} || $DEFAULT_INCOMING_PORT) . "\n";
@@ -327,7 +330,7 @@ sub restreamconf_normalize_stream_url {
     $url =~ s/^\s+|\s+$//g;
     $key =~ s/^\s+|\s+$//g if (defined($key));
     return $url if (!defined($key) || $key eq '');
-    return $url if ($url =~ /\Q$key\E$/);
+    return $url if ($url =~ /\/\Q$key\E$/);
     $url =~ s/\/$//;
     return "$url/$key";
 }
@@ -502,8 +505,10 @@ sub restreamconf_stunnel_conf {
     foreach my $entry (@rtmps_streams) {
         my ($stream, $parsed) = @{$entry};
         my $local_port = restreamconf_stream_local_port($rtmps_index++);
-        my $service = $stream->{'id'} || "rtmps_$rtmps_index";
+        my $service = $stream->{'id'} || 'rtmps';
         $service =~ s/[^A-Za-z0-9_-]/_/g;
+        # Section names must be unique, so suffix them with the local port.
+        $service .= '_' . $local_port;
         $conf .= "[$service]\n" .
                  "client = yes\n" .
                  "accept = $local_host:$local_port\n" .
@@ -557,11 +562,11 @@ sub restreamconf_write_service_files {
     my $legacy_stunnel_path = '/etc/stunnel/restreamconf.conf';
 
     my ($nginx_dir) = $nginx_path =~ /^(.*)\/[^\/]+$/;
-    make_dir($nginx_dir, 0755) if ($nginx_dir && !-d $nginx_dir);
+    make_dir($nginx_dir, 0755, 1) if ($nginx_dir && !-d $nginx_dir);
     my $nginx_prefix = restreamconf_nginx_prefix();
     my ($error_log_dir) = restreamconf_nginx_error_log() =~ /^(.*)\/[^\/]+$/;
-    make_dir($nginx_prefix, 0755) if ($nginx_prefix && !-d $nginx_prefix);
-    make_dir($error_log_dir, 0755) if ($error_log_dir && !-d $error_log_dir);
+    make_dir($nginx_prefix, 0755, 1) if ($nginx_prefix && !-d $nginx_prefix);
+    make_dir($error_log_dir, 0755, 1) if ($error_log_dir && !-d $error_log_dir);
 
     open(my $nginx, '>', $nginx_path) || &error("Failed to write $nginx_path: $!");
     print $nginx restreamconf_nginx_conf($data);
@@ -573,7 +578,7 @@ sub restreamconf_write_service_files {
     my $legacy_nginx_path = '/etc/nginx/restreamconf/rtmp.conf';
     if ($nginx_path ne $legacy_nginx_path) {
         my ($legacy_nginx_dir) = $legacy_nginx_path =~ /^(.*)\/[^\/]+$/;
-        make_dir($legacy_nginx_dir, 0755) if ($legacy_nginx_dir && !-d $legacy_nginx_dir);
+        make_dir($legacy_nginx_dir, 0755, 1) if ($legacy_nginx_dir && !-d $legacy_nginx_dir);
         open(my $legacy_nginx, '>', $legacy_nginx_path) || &error("Failed to write $legacy_nginx_path: $!");
         print $legacy_nginx "# Managed by Webmin/Virtualmin Restream Configuration.\n";
         print $legacy_nginx "# Legacy no-op include: restreaming now runs in isolated nginx.\n";
@@ -583,7 +588,7 @@ sub restreamconf_write_service_files {
     my $stunnel_conf = restreamconf_stunnel_conf($data);
     if (defined($stunnel_conf)) {
         my ($stunnel_dir) = $stunnel_path =~ /^(.*)\/[^\/]+$/;
-        make_dir($stunnel_dir, 0755) if ($stunnel_dir && !-d $stunnel_dir);
+        make_dir($stunnel_dir, 0755, 1) if ($stunnel_dir && !-d $stunnel_dir);
         open(my $stunnel, '>', $stunnel_path) || &error("Failed to write $stunnel_path: $!");
         print $stunnel $stunnel_conf;
         close($stunnel);
@@ -686,26 +691,45 @@ sub restreamconf_listening_pids_for_port {
     return keys(%pids);
 }
 
+sub restreamconf_pid_is_stunnel {
+    my ($pid) = @_;
+    return 0 if (!defined($pid) || $pid !~ /^\d+$/);
+    my $comm = '';
+    if (open(my $fh, '<', "/proc/$pid/comm")) {
+        $comm = <$fh> || '';
+        close($fh);
+    }
+    chomp($comm);
+    return ($comm =~ /^stunnel/) ? 1 : 0;
+}
+
+sub restreamconf_stunnel_pids_for_port {
+    my ($port) = @_;
+    return grep { restreamconf_pid_is_stunnel($_) } restreamconf_listening_pids_for_port($port);
+}
+
 sub restreamconf_release_stunnel_ports {
     my ($data) = @_;
     my %released;
 
     foreach my $port (restreamconf_enabled_rtmps_local_ports($data)) {
-        my @pids = restreamconf_listening_pids_for_port($port);
+        # Never kill a process that is not stunnel, even if it happens to
+        # listen on one of the module's local tunnel ports.
+        my @pids = restreamconf_stunnel_pids_for_port($port);
         next if (!@pids);
 
         kill('TERM', @pids);
-        for (my $i = 0; $i < 10 && restreamconf_listening_pids_for_port($port); $i++) {
+        for (my $i = 0; $i < 10 && restreamconf_stunnel_pids_for_port($port); $i++) {
             select(undef, undef, undef, 0.2);
         }
 
-        @pids = restreamconf_listening_pids_for_port($port);
+        @pids = restreamconf_stunnel_pids_for_port($port);
         kill('KILL', @pids) if (@pids);
-        for (my $i = 0; $i < 10 && restreamconf_listening_pids_for_port($port); $i++) {
+        for (my $i = 0; $i < 10 && restreamconf_stunnel_pids_for_port($port); $i++) {
             select(undef, undef, undef, 0.2);
         }
 
-        $released{$port} = 1 if (!restreamconf_listening_pids_for_port($port));
+        $released{$port} = 1 if (!restreamconf_stunnel_pids_for_port($port));
     }
 
     return sort { $a <=> $b } keys(%released);
@@ -828,13 +852,47 @@ sub restreamconf_render_diagnostics {
         foreach my $entry (@rtmps) {
             my ($stream, $parsed) = @{$entry};
             my $local_port = restreamconf_stream_local_port($rtmps_index++);
-            my $action = "nginx pushes to rtmp://$local_host:$local_port$parsed->{'path'}; stunnel connects to $parsed->{'host'}:$parsed->{'port'} with SNI";
+            my $path = $parsed->{'path'};
+            my $key = $stream->{'key'} || '';
+            $path =~ s/\/\Q$key\E$/'\/' . restreamconf_mask_key($key)/e if ($key ne '');
+            my $action = "nginx pushes to rtmp://$local_host:$local_port$path; stunnel connects to $parsed->{'host'}:$parsed->{'port'} with SNI";
             $html .= &ui_columns_row([ &html_escape($stream->{'name'} || $stream->{'id'} || 'stream'), &html_escape($action) ]);
         }
         $html .= &ui_columns_end();
     }
 
     return $html;
+}
+
+sub restreamconf_isolated_nginx_status {
+    my $pid_path = restreamconf_nginx_pid_path();
+    return 'inactive (not started)' if (!-s $pid_path);
+    open(my $fh, '<', $pid_path) || return 'unknown (PID file unreadable)';
+    my $pid = <$fh> || '';
+    close($fh);
+    $pid =~ s/\s+//g;
+    return 'unknown (invalid PID file)' if ($pid !~ /^\d+$/);
+    return (kill(0, $pid) || -d "/proc/$pid") ? "active (PID $pid)" : 'inactive (stale PID file)';
+}
+
+sub restreamconf_mask_key {
+    my ($key) = @_;
+    return '' if (!defined($key) || $key eq '');
+    return '****' if (length($key) <= 8);
+    return substr($key, 0, 4) . '****';
+}
+
+sub restreamconf_display_stream_url {
+    my ($stream) = @_;
+    my $url = $stream->{'url'} || '';
+    my $key = $stream->{'key'} || '';
+    $url =~ s/^\s+|\s+$//g;
+    $key =~ s/^\s+|\s+$//g;
+    return $url if ($key eq '');
+    my $masked = restreamconf_mask_key($key);
+    # Hide the key whether it is stored separately or already in the URL.
+    return $url =~ /\/\Q$key\E$/ ? substr($url, 0, length($url) - length($key)) . $masked
+                                  : restreamconf_normalize_stream_url($url, $masked);
 }
 
 sub restreamconf_service_active {
@@ -857,9 +915,12 @@ sub restreamconf_render_status_table {
         $html .= &ui_columns_row([ 'Outgoing group', &html_escape($group->{'name'} || $group->{'id'}), $group_state, '-' ]);
         foreach my $stream (@{$data->{'streams'} || []}) {
             next if (($stream->{'group_id'} || restreamconf_default_group_id()) ne $group->{'id'});
-            my $state = restreamconf_stream_active($data, $stream) ? 'active' : ($stream->{'enabled'} ? 'inactive (group disabled)' : 'inactive');
+            my $state = restreamconf_stream_active($data, $stream) ? 'active'
+                      : !$stream->{'enabled'} ? 'inactive'
+                      : !$group->{'enabled'} ? 'inactive (group disabled)'
+                      : 'inactive (no URL)';
             my $input = restreamconf_stream_input($data, $stream);
-            my $endpoint = restreamconf_normalize_stream_url($stream->{'url'} || '', $stream->{'key'} || '');
+            my $endpoint = restreamconf_display_stream_url($stream);
             my $input_name = $input->{'name'} || $input->{'id'} || 'input';
             $html .= &ui_columns_row([ 'Outgoing', '&nbsp;&nbsp;' . &html_escape($stream->{'name'} || $stream->{'id'}), $state . ' from ' . &html_escape($input_name), &html_escape($endpoint || '-') ]);
         }
