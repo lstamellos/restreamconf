@@ -4,18 +4,41 @@ A Webmin/Virtualmin GPL module for configuring multiple incoming RTMP ingest por
 
 ## What the module does
 
-- Provides a Virtualmin/Webmin configuration page for:
-  - multiple public incoming RTMP ingest points, each with its own configurable listening port;
-  - multiple outgoing RTMP or RTMPS stream entries;
-  - outgoing stream groups displayed as accordions that can be enabled or disabled together;
-  - per-entry enable/disable state within each group;
-  - stream URLs with explicit ports when needed;
-  - separate stream keys, which are appended to the URL only when provided.
-- Writes a generated nginx RTMP configuration file with one listener per configured incoming input port.
-- Forwards enabled RTMPS destinations through module-owned stunnel4 TLS tunnels.
-- Adds Virtualmin integration hooks for:
-  - a System Settings link;
-  - a dashboard/theme monitoring section showing incoming stream details plus every configured outgoing stream, including inactive entries.
+- Accepts one or more incoming RTMP streams (for example from OBS), each on its own public port.
+- Restreams each input to any number of RTMP or RTMPS destinations (YouTube, Facebook Live, Twitch, Kick or any custom server), organised in groups that can be switched on and off together.
+- Runs the restreamer as its own isolated nginx process, started at boot through a systemd service, without touching the host web server or any Virtualmin website.
+- Sends RTMPS destinations through module-owned stunnel4 TLS tunnels.
+- Shows live status (signal received, bitrate, resolution, codecs, uptime) and lets you start, stop or restart the restreamer.
+- Is available in English and Greek, and adds a System Settings link and a dashboard section to Virtualmin.
+
+## Using the configuration page
+
+The page has three tabs.
+
+**Incoming.** Each input has a name, a public hostname and a unique RTMP port. The *Encoder (OBS) settings* column shows the Server URL and a stream key to enter in OBS, each with a copy button; any stream key name works.
+
+**Destinations.** Destinations are grouped. Each group header has an on/off switch, a coloured status (for example *2/3 active*) and buttons to edit the group, add a destination or remove the group; click the group name to expand it. For each destination you choose:
+
+- the **input** it restreams;
+- a **platform preset** (YouTube, YouTube RTMPS, Facebook Live, Twitch, Kick) that fills in the ingest URL, or *Custom URL*;
+- the **stream URL**; the protocol (RTMP or RTMPS) is detected from the URL;
+- the **stream key**, hidden by default, with a button to show it.
+
+Each row shows one coloured status: *Active*, *Disabled*, *Group disabled*, *No URL* or *Will be removed*.
+
+**Monitoring.** Shows whether the restreamer is running and whether it starts at boot, with **Start**, **Restart** and **Stop** buttons, a live status card per input refreshed every 5 seconds, and an overview of the saved configuration. Stop also disables start at boot, so a stopped restreamer stays stopped after a reboot until you start it again.
+
+**Saving.** Fields are checked in the browser as you type (hostnames, ports, duplicate ports, URLs, unsafe characters) and saving is blocked until they are fixed. Any change shows an *unsaved changes* bar, and the browser warns before leaving the page. Removing an input, destination or group only marks it until you save, so it can be undone. **Save and apply** (the main button) saves and applies the configuration to the running restreamer; **Save only** writes the files without restarting anything. After saving you return to the same tab, and a banner lists what was done and highlights any failure. Stream keys are masked in every message and monitoring view.
+
+## Live monitoring
+
+The isolated nginx also listens on `127.0.0.1:18080` (setting `stat_port`) and serves the nginx-rtmp `rtmp_stat` page there. It is reachable from the server itself only. `status.cgi` reads it and returns JSON for the Monitoring tab, and `dashboard.cgi` shows the same summary. Set `stat_port` to `0` to turn this off. Incoming ports may not use the statistics port or the local RTMPS tunnel ports.
+
+nginx-rtmp reports what each input is receiving; it does not report whether each outgoing push is connected, so destinations show their configured state.
+
+## Languages
+
+All text is in `lang/en` and `lang/el` (Greek), with `config.info.el` for the module settings. Webmin picks the language from the user's or the system's language setting. Strings used by the page script are the `js_*` keys.
 
 ## Generated files
 
@@ -37,6 +60,7 @@ Defaults are stored in `config` and can be changed from Webmin module configurat
 | `local_rtmps_base_port` | `19350` | First localhost port used for RTMPS tunnel targets; legacy saved value `31935` is treated as `19350` |
 | `application` | `live` | nginx RTMP application name |
 | `nginx_unit` | `restreamconf-nginx` | systemd service that runs the isolated RTMP nginx master |
+| `stat_port` | `18080` | Local-only port for live statistics; `0` disables them |
 
 ## nginx isolation model
 
@@ -76,7 +100,13 @@ From a Webmin modules directory, install this repository as a standard Webmin mo
 tar czf /tmp/restreamconf.wbm.gz --exclude=.git restreamconf
 ```
 
-Then install `/tmp/restreamconf.wbm.gz` via **Webmin Configuration → Webmin Modules**.
+Then install `/tmp/restreamconf.wbm.gz` via **Webmin Configuration → Webmin Modules**. Each GitHub release also has a ready-made `restreamconf.wbm.gz`.
+
+Requirements: nginx with the RTMP module (`libnginx-mod-rtmp` on Debian/Ubuntu) and, for RTMPS destinations, `stunnel4`.
+
+### Upgrading
+
+After installing a new version, open the module and press **Save and apply** once. This regenerates the nginx configuration (adding the statistics listener), creates and enables the `restreamconf-nginx` systemd service, and moves a restreamer that was started by an older version under that service.
 
 ## Monitoring
 
@@ -89,3 +119,20 @@ The module includes `dashboard.cgi` for a standalone monitoring view and `virtua
 - the isolated RTMP nginx master state (read from its PID file) and the stunnel4 service state when available through `systemctl`.
 
 Stream keys are masked in every monitoring view (module dashboard, Monitoring tab and the Virtualmin dashboard section).
+
+## Changelog
+
+### 0.2
+
+- New configuration page: hidden stream keys, platform presets, automatic protocol detection, coloured status, group on/off switches, undo for removals, unsaved-changes warning, in-browser validation, OBS settings with copy buttons, and results shown on the same page.
+- Start, Stop and Restart controls, and live monitoring from nginx-rtmp statistics.
+- Greek translation.
+- The isolated nginx runs as the `restreamconf-nginx` systemd service and starts at boot.
+- Fixes: the isolated nginx could not load the RTMP module on Debian/Ubuntu, its prefix directory was not created on fresh installs, and it failed on hosts with IPv6 disabled.
+- Fixes: monitoring showed the host `nginx.service` instead of the restreamer, stream keys were shown in clear text, applying could kill unrelated processes on the tunnel ports, and the Virtualmin plugin could not load its library.
+- Other save and validation fixes; see the pull request for details.
+
+### 0.1
+
+- First version.
+
