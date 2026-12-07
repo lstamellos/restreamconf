@@ -146,6 +146,10 @@ Stream keys are masked in every monitoring view (configuration page, module dash
 
 ## Changelog
 
+### 0.2.1
+
+- Icecast: the configuration page and its error messages now show how to use a source user other than `source` (`icecast://user@server:port/mountpoint`), and Diagnostics shows the source user of each Icecast destination.
+
 ### 0.2
 
 - New single-page configuration screen that uses the Webmin theme's own controls (light and dark palettes), with switches for groups and destinations: hidden stream keys, platform presets, automatic protocol detection, coloured status, group on/off switches, undo for removals, unsaved-changes warning, in-browser validation, OBS settings with copy buttons, and results shown on the same page.
