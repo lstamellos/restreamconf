@@ -1477,7 +1477,7 @@ sub restreamconf_render_diagnostics {
         foreach my $entry (@icecast) {
             my ($stream, $parsed) = @{$entry};
             my $state = restreamconf_icecast_state($stream);
-            my $target = ($parsed->{'tls'} ? 'https' : 'http') . "://$parsed->{host}:$parsed->{port}$parsed->{mount} (" .
+            my $target = ($parsed->{'tls'} ? 'https' : 'http') . "://$parsed->{user}\@$parsed->{host}:$parsed->{port}$parsed->{mount} (" .
                          ($labels{$stream->{'audio'} || ''} || $labels{'mp3_128'}) . ')';
             my $state_text = &restreamconf_text('icecast_state_' . $state->{'state'}, restreamconf_mask_keys_in_text($data, $state->{'message'}));
             $html .= &ui_columns_row([ &html_escape($stream->{'name'} || $stream->{'id'}), &html_escape($target), &html_escape($state_text) ]);
