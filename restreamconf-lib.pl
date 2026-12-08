@@ -802,6 +802,10 @@ sub restreamconf_nginx_conf {
         $conf .= "\n# Live statistics for the Webmin module; listens on localhost only.\n" .
                  "http {\n" .
                  "    access_log off;\n" .
+                 # Without these, nginx -t/start/reload as the worker user takes
+                 # ownership of the host nginx temp dirs in /var/lib/nginx.
+                 join('', map { "    ${_}_temp_path " . restreamconf_nginx_prefix() . "/${_}_temp;\n" }
+                          qw(client_body proxy fastcgi uwsgi scgi)) .
                  "    server {\n" .
                  "        listen 127.0.0.1:$stat_port;\n" .
                  "        location /stat {\n" .

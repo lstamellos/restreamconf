@@ -146,6 +146,10 @@ Stream keys are masked in every monitoring view (configuration page, module dash
 
 ## Changelog
 
+### 0.2.2
+
+- Fixes: the restreamer's nginx took ownership of the host nginx temporary directories (for example `/var/lib/nginx`), so websites on the same server failed or sent truncated files. It now uses its own directories under its prefix. After upgrading, press **Save and apply**, then give the host directories back to the web server user once, for example `chown -R www-data:root /var/lib/nginx/{body,fastcgi,proxy,scgi,uwsgi}`.
+
 ### 0.2.1
 
 - Icecast: the configuration page and its error messages now show how to use a source user other than `source` (`icecast://user@server:port/mountpoint`), and Diagnostics shows the source user of each Icecast destination.
