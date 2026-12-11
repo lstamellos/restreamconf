@@ -1336,6 +1336,15 @@ sub restreamconf_stop_services {
     return @messages;
 }
 
+sub restreamconf_stunnel_has_other_config {
+    my $own = restreamconf_stunnel_config_path();
+    foreach my $file (glob('/etc/stunnel/*.conf'), glob('/etc/stunnel/conf.d/*.conf')) {
+        next if ($file eq $own || $file eq '/etc/stunnel/restreamconf.conf');
+        return 1 if (-s $file);
+    }
+    return 0;
+}
+
 sub restreamconf_apply_services {
     my ($data) = @_;
     restreamconf_write_service_files($data);
@@ -1388,6 +1397,13 @@ sub restreamconf_apply_services {
     }
     else {
         push(@messages, &restreamconf_text('msg_stunnel_skipped', $stunnel_service));
+        # Our tunnel config was just removed. Keep the service stopped (and
+        # clear a stale failed state) instead of letting it fail without a
+        # config, unless stunnel still has other configuration to serve.
+        if (restreamconf_has_systemd() && !restreamconf_stunnel_has_other_config()) {
+            restreamconf_command_output('systemctl', 'stop', $stunnel_service);
+            restreamconf_command_output('systemctl', 'reset-failed', $stunnel_service);
+        }
     }
     # nginx error output can quote push URLs; never show the stream keys.
     return map { restreamconf_mask_keys_in_text($data, $_) } @messages;
