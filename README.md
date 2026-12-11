@@ -76,9 +76,12 @@ Defaults are stored in `config` and can be changed from Webmin module configurat
 | `nginx_error_log` | `/var/log/restreamconf/nginx-error.log` | Error log used by the isolated RTMP-only nginx master |
 | `incoming_host` | system hostname | Default public hostname used for the first incoming RTMP input and legacy configuration |
 | `listen_ipv6` | `1` | Also generate an IPv6 RTMP listener so hostnames with AAAA records work from OBS |
+| `stunnel_service` | `stunnel4` | systemd service name of stunnel4 |
 | `stunnel_conf` | `/etc/stunnel/conf.d/restreamconf.conf` | Generated stunnel4 client config for RTMPS upstreams |
+| `local_rtmp_host` | `127.0.0.1` | Address the local RTMPS tunnels listen on |
 | `local_rtmps_base_port` | `19350` | First localhost port used for RTMPS tunnel targets; legacy saved value `31935` is treated as `19350` |
 | `application` | `live` | nginx RTMP application name |
+| `nginx_service` | `nginx` | Deprecated compatibility setting; the host `nginx.service` is never restarted or reloaded |
 | `nginx_unit` | `restreamconf-nginx` | systemd service that runs the isolated RTMP nginx master |
 | `stat_port` | `18080` | Local-only port for live statistics; `0` disables them |
 | `icecast_dir` | `/var/lib/restreamconf/icecast` | Settings, state and log of each Icecast destination |
@@ -88,7 +91,7 @@ Defaults are stored in `config` and can be changed from Webmin module configurat
 
 ## nginx isolation model
 
-The module writes a complete RTMP-only nginx configuration to `/etc/nginx/restreamconf/nginx.conf` and starts or reloads that configuration as a separate nginx master with its own PID file (`/run/restreamconf-nginx.pid`) and prefix directory (`/var/lib/restreamconf/nginx`). It does **not** edit `/etc/nginx/nginx.conf`, does **not** write any Virtualmin website/vhost files, and does **not** restart or reload the host web `nginx.service`. This keeps restreaming isolated from other websites on the same server.
+The module writes a complete RTMP-only nginx configuration to `/etc/nginx/restreamconf/nginx.conf` and starts or reloads that configuration as a separate nginx master with its own PID file (`/run/restreamconf-nginx.pid`) and prefix directory (`/var/lib/restreamconf/nginx`). Its temporary directories (`client_body`, `proxy`, `fastcgi`, `uwsgi`, `scgi`) are also inside that prefix, so it never touches the host nginx directories under `/var/lib/nginx`. It does **not** edit `/etc/nginx/nginx.conf`, does **not** write any Virtualmin website/vhost files, and does **not** restart or reload the host web `nginx.service`. This keeps restreaming isolated from other websites on the same server.
 
 The isolated process is launched with explicit `nginx -p /var/lib/restreamconf/nginx/ -c /etc/nginx/restreamconf/nginx.conf` arguments so its runtime prefix, PID, and logs stay separate from the host web nginx process. The standalone config includes `/etc/nginx/modules-enabled/*.conf` so Debian/Ubuntu dynamic nginx modules such as `libnginx-mod-rtmp` can still be loaded without copying or changing the host web nginx config. The host must have nginx built with the RTMP module, for example the `libnginx-mod-rtmp` package on Debian/Ubuntu systems that provide it.
 
@@ -112,7 +115,7 @@ Debian/Ubuntu `modules-enabled` snippets load modules with relative paths (`load
 
 nginx RTMP pushes plain RTMP directly. For RTMPS destinations, this module creates one local stunnel4 client listener per enabled RTMPS output. nginx pushes the incoming stream to `rtmp://127.0.0.1:<local-port>/<remote-path>`, preserving the remote RTMPS path and stream key. stunnel4 accepts that local RTMP connection and connects to the remote RTMPS host using TLS with SNI.
 
-When applying enabled RTMPS outputs, the module reloads or starts only the isolated RTMP nginx master, then stops `stunnel4`, releases any stale listeners still bound to the module-owned local tunnel ports, and then starts `stunnel4`; this avoids `Address already in use` failures from orphaned stunnel processes. Inactive RTMPS outputs, including outputs inside disabled groups, are saved but do not receive nginx push directives or stunnel4 service entries until both their group and their individual row are re-enabled. When no enabled RTMPS outputs exist, the module removes its generated stunnel4 file and skips restarting `stunnel4` so Ubuntu/Debian stunnel does not try to start an empty configuration in inetd mode.
+When applying enabled RTMPS outputs, the module reloads or starts only the isolated RTMP nginx master, then stops `stunnel4`, releases any stale listeners still bound to the module-owned local tunnel ports, and then starts `stunnel4`; this avoids `Address already in use` failures from orphaned stunnel processes. Inactive RTMPS outputs, including outputs inside disabled groups, are saved but do not receive nginx push directives or stunnel4 service entries until both their group and their individual row are re-enabled. When no enabled RTMPS outputs exist, the module removes its generated stunnel4 file and does not start `stunnel4`, so Ubuntu/Debian stunnel does not try to start an empty configuration in inetd mode. If `stunnel4` is still running or in a *failed* state from earlier, it is stopped and the failed state is cleared, unless other `.conf` files exist in `/etc/stunnel` (then it is left alone).
 
 On Ubuntu/Debian, the default stunnel4 package reads snippets from `/etc/stunnel/conf.d` through `/etc/stunnel/stunnel.conf`. The module therefore writes its generated snippet to `/etc/stunnel/conf.d/restreamconf.conf` and removes the older module-owned `/etc/stunnel/restreamconf.conf` file when it can identify the managed header. The generated snippet intentionally does not set `pid =`; the package-managed top-level `stunnel4` service must keep ownership of its daemon pid file so service restarts stop the old listener before binding the same local tunnel ports again.
 
@@ -130,7 +133,7 @@ Requirements: nginx with the RTMP module (`libnginx-mod-rtmp` on Debian/Ubuntu) 
 
 ### Upgrading
 
-After installing a new version, open the module and press **Save and apply** once. This regenerates the nginx configuration (adding the statistics listener), creates and enables the `restreamconf-nginx` systemd service, and moves a restreamer that was started by an older version under that service.
+After installing a new version, open the module and press **Save and apply** once. This regenerates the nginx configuration (adding the statistics listener), creates and enables the `restreamconf-nginx` systemd service, and moves a restreamer that was started by an older version under that service. When upgrading from 0.2.1 or earlier, also give the host nginx directories back to the web server user once, for example `chown -R www-data:root /var/lib/nginx/{body,fastcgi,proxy,scgi,uwsgi}` (see 0.2.2 below).
 
 ## Monitoring
 
@@ -145,6 +148,10 @@ The module includes `dashboard.cgi` for a standalone monitoring view and `virtua
 Stream keys are masked in every monitoring view (configuration page, module dashboard and the Virtualmin dashboard section).
 
 ## Changelog
+
+### 0.2.3
+
+- Fixes: when no RTMPS destination is enabled, `stunnel4` is now stopped and its failed state cleared on **Save and apply**, instead of failing because its configuration no longer exists.
 
 ### 0.2.2
 
