@@ -3,6 +3,7 @@
 BEGIN { push(@INC, '..'); };
 use WebminCore;
 use Sys::Hostname qw(hostname);
+use File::Basename ();
 
 init_config();
 our $module_config_directory ||= $config_directory;
@@ -65,7 +66,7 @@ sub restreamconf_result_path {
 sub restreamconf_save_result {
     # Remember what the last save/apply did, for the banner on index.cgi.
     my ($applied, @messages) = @_;
-    my $action = ($applied && $applied =~ /^(start|stop|restart)$/) ? $applied : '';
+    my $action = ($applied && $applied =~ /^(start|stop|restart|deps)$/) ? $applied : '';
     my $path = restreamconf_result_path();
     open(my $fh, '>', $path) || return;
     print $fh "time=" . time() . "\n";
@@ -1352,6 +1353,8 @@ sub restreamconf_apply_services {
     my $stunnel_service = restreamconf_safe_service_name($config{'stunnel_service'} || 'stunnel4', 'stunnel4');
 
     my ($code, $out);
+    # Warn early when another program already uses a port the restreamer needs.
+    push(@messages, restreamconf_port_conflict_messages($data));
     my $nginx_path = $config{'nginx_conf'} || '/etc/nginx/restreamconf/nginx.conf';
     my $pid_path = restreamconf_nginx_pid_path();
     my @nginx_args = restreamconf_nginx_command_args($nginx_path);
@@ -1628,5 +1631,9 @@ sub restreamconf_text {
     $value =~ s/\$(\d+)/defined($args[$1 - 1]) ? $args[$1 - 1] : "\$$1"/ge;
     return $value;
 }
+
+# Found next to this file, whatever the working directory is.
+my $deps_file = File::Basename::dirname(__FILE__) . '/restreamconf-deps.pl';
+require $deps_file;
 
 1;

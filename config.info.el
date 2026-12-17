@@ -20,3 +20,5 @@ icecast_dir=Φάκελος για ρυθμίσεις, κατάσταση και 
 ffmpeg_path=Διαδρομή του ffmpeg για τους προορισμούς Icecast (κενό = αναζήτηση στο PATH),0
 worker_user=Χρήστης με τον οποίο τρέχουν οι workers και οι αποστολείς Icecast,0
 icecast_tls_verify=Έλεγχος πιστοποιητικού TLS για τους servers icecasts:// (1=ναι, 0=όχι),0
+deps_auto_install=Εγκατάσταση των εξαρτήσεων που λείπουν (RTMP module του nginx, ffmpeg, stunnel4) κατά την εγκατάσταση ή αναβάθμιση του module (1=ναι, 0=όχι),0
+deps_disable_system_nginx=Απενεργοποίηση του nginx.service του συστήματος όταν το πακέτο nginx εγκαταστάθηκε από αυτό το module (1=ναι, 0=όχι),0

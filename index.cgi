@@ -204,6 +204,7 @@ print '<div id="rc-root" class="rc-shell" data-app="' . rc_attr(restreamconf_app
 print &ui_form_start('save.cgi', 'post', undef, 'id="rc-form"');
 print '<p class="rc-intro">' . $text{'index_intro'} . '</p>';
 print rc_result_banner() if ($in{'saved'});
+print restreamconf_deps_notice_html();
 print rc_service_controls();
 print '<div id="rc-live-source" data-url="' . rc_attr(($gconfig{'webprefix'} || '') . '/' . ($module_name || 'restreamconf') . '/status.cgi') . '" hidden></div>';
 
