@@ -20,3 +20,5 @@ icecast_dir=/var/lib/restreamconf/icecast
 ffmpeg_path=
 worker_user=nobody
 icecast_tls_verify=1
+deps_auto_install=1
+deps_disable_system_nginx=1

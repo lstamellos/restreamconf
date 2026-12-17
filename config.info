@@ -20,3 +20,5 @@ icecast_dir=Folder for the Icecast destination settings, status and logs,0
 ffmpeg_path=Path to ffmpeg for Icecast destinations (empty = search PATH),0
 worker_user=User the restreamer workers and Icecast senders run as,0
 icecast_tls_verify=Check the TLS certificate of icecasts:// servers (1=yes, 0=no),0
+deps_auto_install=Install missing dependencies (nginx RTMP module, ffmpeg, stunnel4) when the module is installed or upgraded (1=yes, 0=no),0
+deps_disable_system_nginx=Disable the system nginx.service when this module installed the nginx package (1=yes, 0=no),0

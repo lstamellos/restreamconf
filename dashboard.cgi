@@ -12,6 +12,13 @@ print &ui_columns_row([ $text{'dash_nginx'}, &html_escape(restreamconf_isolated_
 print &ui_columns_row([ &html_escape($stunnel_service), &html_escape(restreamconf_service_active($stunnel_service)) ]);
 print &ui_columns_end();
 
+print restreamconf_deps_html();
+if (my @conflicts = restreamconf_port_conflicts($data)) {
+    print '<h3>' . $text{'conflict_title'} . '</h3>' . &ui_alert_box(join('<br>', map {
+        &html_escape(&restreamconf_text('conflict_' . $_->{'kind'}, $_->{'port'}, $_->{'command'} || '?', $_->{'pid'}, $_->{'label'}))
+    } @conflicts), 'warn');
+}
+
 my $live = restreamconf_live_status($data);
 print '<h3>' . $text{'live_title'} . '</h3>';
 if (!$live->{'running'} || !$live->{'available'}) {

@@ -88,6 +88,8 @@ Defaults are stored in `config` and can be changed from Webmin module configurat
 | `ffmpeg_path` | empty (search `PATH`) | ffmpeg used for Icecast destinations |
 | `worker_user` | `nobody` | User the nginx workers and Icecast senders run as (set when Icecast destinations exist) |
 | `icecast_tls_verify` | `1` | Check the certificate of `icecasts://` servers; `0` accepts self-signed certificates |
+| `deps_auto_install` | `1` | Install missing dependencies when the module is installed or upgraded; `0` turns it off |
+| `deps_disable_system_nginx` | `1` | Disable the system `nginx.service` when this module installed the nginx package |
 
 ## nginx isolation model
 
@@ -129,7 +131,21 @@ tar czf /tmp/restreamconf.wbm.gz --exclude=.git restreamconf
 
 Then install `/tmp/restreamconf.wbm.gz` via **Webmin Configuration → Webmin Modules**. Each GitHub release also has a ready-made `restreamconf.wbm.gz`.
 
-Requirements: nginx with the RTMP module (`libnginx-mod-rtmp` on Debian/Ubuntu) and, for RTMPS destinations, `stunnel4`.
+Requirements: nginx with the RTMP module (`libnginx-mod-rtmp` on Debian/Ubuntu); `ffmpeg` for Icecast destinations; `stunnel4` for RTMPS destinations; `libio-socket-ssl-perl` for `icecasts://`. On Debian/Ubuntu the module installs what is missing for you (see below).
+
+### Automatic dependency installation
+
+When the module is installed or upgraded, `postinstall.pl` checks for `nginx`, `libnginx-mod-rtmp`, `ffmpeg`, `stunnel4` and `libio-socket-ssl-perl` and installs only the ones that are missing with `apt-get`. The same check and an **Install missing packages** button are under **Diagnostics** (`deps.cgi`), and the configuration page warns when nginx or its RTMP module is missing. A local Icecast server is not needed: Icecast destinations send to external servers.
+
+The installation is built to be safe on a server that already runs other web software (Apache, or an nginx serving Discourse or PeerTube):
+
+- Nothing that is installed is upgraded (`apt-get --no-upgrade`). If the RTMP module needs a different nginx than the one installed, for example nginx from nginx.org, the installation stops with the apt message and changes nothing.
+- No running service is started, stopped, reloaded or restarted. While apt runs, a temporary `/usr/sbin/policy-rc.d` stops the package scripts from starting nginx or stunnel4, and `needrestart` is told not to restart anything. An existing `policy-rc.d` is left as it is.
+- The module only needs the nginx **program**: it runs its own isolated nginx on the RTMP port and `127.0.0.1:18080`, never on port 80 or 443. If this run installed the nginx package, the system `nginx.service` is therefore disabled and stopped, so it cannot take port 80 from Apache at the next boot. If the web ports are in use, the new package's `default` site is also removed. An nginx that was already installed is not touched at all. Set `deps_disable_system_nginx=0` to keep the new nginx enabled.
+- When everything is present nothing runs, so upgrades are quick and repeatable. Set `deps_auto_install=0` to turn the automatic installation off; the button still works.
+- **Supported systems:** Debian and Ubuntu (and other apt-based distributions that Webmin reports as `debian-linux`). `module.info` sets `os_support=debian-linux`, so Webmin does not offer the module on RPM-based or other systems. The package names and the install safeguards above are apt-specific.
+
+**Port conflicts.** Save and apply, and Diagnostics, check that the incoming RTMP ports, the statistics port and the local RTMPS tunnel ports are not already used by another program, and name the program and its pid. Only warnings are given; nothing is stopped.
 
 ### Upgrading
 
@@ -148,6 +164,12 @@ The module includes `dashboard.cgi` for a standalone monitoring view and `virtua
 Stream keys are masked in every monitoring view (configuration page, module dashboard and the Virtualmin dashboard section).
 
 ## Changelog
+
+### 0.3.0
+
+- The module is now limited to Debian/Ubuntu (`os_support=debian-linux`).
+- The module installs its missing dependencies (nginx with the RTMP module, ffmpeg, stunnel4, libio-socket-ssl-perl) when it is installed or upgraded on Debian/Ubuntu, or from a button under Diagnostics. It does not upgrade or restart anything, and it keeps a newly installed system nginx from taking port 80 from Apache or another web server.
+- Warnings when another program already uses an incoming RTMP port, the statistics port or a local RTMPS tunnel port.
 
 ### 0.2.3
 
