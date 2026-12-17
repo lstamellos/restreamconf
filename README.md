@@ -143,7 +143,7 @@ The installation is built to be safe on a server that already runs other web sof
 - No running service is started, stopped, reloaded or restarted. While apt runs, a temporary `/usr/sbin/policy-rc.d` stops the package scripts from starting nginx or stunnel4, and `needrestart` is told not to restart anything. An existing `policy-rc.d` is left as it is.
 - The module only needs the nginx **program**: it runs its own isolated nginx on the RTMP port and `127.0.0.1:18080`, never on port 80 or 443. If this run installed the nginx package, the system `nginx.service` is therefore disabled and stopped, so it cannot take port 80 from Apache at the next boot. If the web ports are in use, the new package's `default` site is also removed. An nginx that was already installed is not touched at all. Set `deps_disable_system_nginx=0` to keep the new nginx enabled.
 - When everything is present nothing runs, so upgrades are quick and repeatable. Set `deps_auto_install=0` to turn the automatic installation off; the button still works.
-- Other distributions (without `apt`) get the list of packages to install by hand.
+- **Supported systems:** Debian and Ubuntu (and other apt-based distributions that Webmin reports as `debian-linux`). `module.info` sets `os_support=debian-linux`, so Webmin does not offer the module on RPM-based or other systems. The package names and the install safeguards above are apt-specific.
 
 **Port conflicts.** Save and apply, and Diagnostics, check that the incoming RTMP ports, the statistics port and the local RTMPS tunnel ports are not already used by another program, and name the program and its pid. Only warnings are given; nothing is stopped.
 
@@ -167,6 +167,7 @@ Stream keys are masked in every monitoring view (configuration page, module dash
 
 ### 0.3.0
 
+- The module is now limited to Debian/Ubuntu (`os_support=debian-linux`).
 - The module installs its missing dependencies (nginx with the RTMP module, ffmpeg, stunnel4, libio-socket-ssl-perl) when it is installed or upgraded on Debian/Ubuntu, or from a button under Diagnostics. It does not upgrade or restart anything, and it keeps a newly installed system nginx from taking port 80 from Apache or another web server.
 - Warnings when another program already uses an incoming RTMP port, the statistics port or a local RTMPS tunnel port.
 
